@@ -17,6 +17,7 @@ import {
   type Spot,
   type TournamentMessage,
   type TournamentView,
+  type ZoneDebug,
   movementBounds,
   parseGameMode,
   serveParityFor,
@@ -77,6 +78,9 @@ interface CourtView {
     vy: number
     vz: number
     curve: number
+    steerX?: number
+    steerZ?: number
+    steerTarget?: string
     visible: boolean
     held: boolean
     bounced: boolean
@@ -235,6 +239,9 @@ function readCourt(court: CourtView, tick: number): Snapshot | null {
       vy: fromWire(b.vy, WIRE.ballSpeed),
       vz: fromWire(b.vz, WIRE.ballSpeed),
       curve: fromWire(b.curve, WIRE.curve),
+      steerX: fromWire(b.steerX ?? 0, WIRE.steer),
+      steerZ: fromWire(b.steerZ ?? 0, WIRE.steer),
+      steerTarget: b.steerTarget ?? '',
       visible: b.visible,
       held: b.held,
       bounced: b.bounced,
@@ -254,10 +261,25 @@ function chooseFocus(courts: CourtView[], me: string): number {
   return first >= 0 ? first : 0
 }
 
+/**
+ * Every decoded ball state of court 1, by server tick: only kept once the read-only
+ * debug hook (`?e2e`) asks for it, to compare what two browsers saw.
+ */
+let ballLog: Map<number, WorldSample['ball']> | null = null
+
+export function startBallLog(): Map<number, WorldSample['ball']> {
+  ballLog ??= new Map()
+  return ballLog
+}
+
 function onState(r: Room, state: StateView): void {
   if (!state.players || !state.ball) return
   const now = nowSeconds()
   const courts = courtsOf(state)
+  if (ballLog) {
+    const b = readCourt(state, state.tick)?.ball
+    if (b) ballLog.set(state.tick, { ...b })
+  }
 
   courtSnapshots.length = Math.max(1, Math.min(courtSnapshots.length, courts.length))
   courts.forEach((c, i) => {
@@ -403,6 +425,9 @@ function attach(r: Room): void {
     for (const cb of fxListeners) cb(e)
   })
   r.onMessage(ServerMsg.cheats, (m: { on?: unknown }) => useUi.setState({ cheats: m.on === true }))
+  r.onMessage(ServerMsg.zoneDebug, (m: ZoneDebug) => {
+    zoneDebug = m
+  })
   r.onDrop(() => useUi.setState({ status: 'reconnecting' }))
   r.onReconnect(() => {
     saveSession(r)
@@ -512,6 +537,7 @@ async function tryRejoin(): Promise<void> {
         joined = await client.joinById(target.code, {
           nickname: target.nickname,
           look: useUi.getState().myLook,
+          ...devJoin(),
         })
       else throw err
     }
@@ -547,6 +573,33 @@ if (typeof window !== 'undefined') {
   })
 }
 
+/** The TEZUKA ZONE's latest diagnostics (only sent with PICKLEBALL_ZONE_DEBUG=1). */
+let zoneDebug: ZoneDebug | null = null
+
+export function latestZoneDebug(): ZoneDebug | null {
+  return zoneDebug
+}
+
+/**
+ * The developer key, if typed in on this page (see StartScreen). Kept only in this
+ * module's memory: never in storage, the store, a URL or a log. A page refresh forgets it;
+ * a reconnect does not need it (the server remembers the session).
+ */
+let devKey = ''
+
+export function setDevKey(key: string): void {
+  devKey = key
+}
+
+export function hasDevKey(): boolean {
+  return devKey !== ''
+}
+
+/** Join options carrying the developer key, when there is one. */
+function devJoin(): { devKey?: string } {
+  return devKey ? { devKey } : {}
+}
+
 async function connect(action: () => Promise<Room>): Promise<boolean> {
   stopRejoining()
   useUi.setState({ screen: 'connecting', status: 'connecting', error: null })
@@ -560,13 +613,25 @@ async function connect(action: () => Promise<Room>): Promise<boolean> {
   }
 }
 
+/**
+ * @param devPerks the secret developer athlete may play in this room: asked for one room
+ *   at a time (never for a tournament), and only worth asking with a developer key.
+ */
 export async function createRoom(
   nickname: string,
   mode: GameMode,
   tournament = false,
+  devPerks = false,
 ): Promise<boolean> {
   const ok = await connect(() =>
-    client.create(ROOM_NAME, { nickname, mode, tournament, look: useUi.getState().myLook }),
+    client.create(ROOM_NAME, {
+      nickname,
+      mode,
+      tournament,
+      look: useUi.getState().myLook,
+      ...(devPerks && !tournament ? { devPerks: true } : {}),
+      ...devJoin(),
+    }),
   )
   // On a slow connection "New room" may be pressed before the first update says this.
   if (ok && lastUiKey === '') useUi.setState({ mode })
@@ -574,7 +639,9 @@ export async function createRoom(
 }
 
 export function joinRoom(code: string, nickname: string): Promise<boolean> {
-  return connect(() => client.joinById(code, { nickname, look: useUi.getState().myLook }))
+  return connect(() =>
+    client.joinById(code, { nickname, look: useUi.getState().myLook, ...devJoin() }),
+  )
 }
 
 /** After a page refresh, try to take back the seat we had (within the reconnect window). */
@@ -622,7 +689,12 @@ export async function startPractice(nickname = myNickname()): Promise<void> {
   const returnTo = practice ? null : roomCode
   await leaveRoom()
   const ok = await connect(() =>
-    client.create(ROOM_NAME, { nickname, practice: true, look: useUi.getState().myLook }),
+    client.create(ROOM_NAME, {
+      nickname,
+      practice: true,
+      look: useUi.getState().myLook,
+      ...devJoin(),
+    }),
   )
   if (ok) useUi.setState({ returnTo })
 }

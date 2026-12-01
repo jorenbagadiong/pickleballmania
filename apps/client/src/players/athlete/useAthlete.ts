@@ -10,8 +10,12 @@ import type {
   Texture,
   WebGLRenderer,
 } from 'three'
-import { type Athlete, loadAthlete, loadMotions } from './assets'
+import { type Athlete, loadBody, loadMotions } from './assets'
 import { Controller } from './controller'
+import { timed } from './timing'
+import type { VrmAthlete } from './vrm'
+import { useUi } from '../../state/store'
+import { handFor } from './handedness'
 
 export interface LoadedAthlete {
   athlete: Athlete
@@ -28,10 +32,20 @@ const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => 
 async function prepare(gl: WebGLRenderer, root: Object3D, camera: Camera, scene: Scene) {
   const textures = new Set<Texture>()
   root.traverse((o) => {
-    const m = (o as Mesh).material as Material | undefined
-    if (!m) return
-    for (const value of Object.values(m))
-      if ((value as Texture | null)?.isTexture) textures.add(value as Texture)
+    const mesh = o as Mesh
+    const materials = Array.isArray(mesh.material)
+      ? mesh.material
+      : mesh.material
+        ? [mesh.material]
+        : []
+    for (const m of materials as Material[]) {
+      for (const value of Object.values(m))
+        if ((value as Texture | null)?.isTexture) textures.add(value as Texture)
+      // Shader materials (a VRM body's MToon) keep their textures in uniforms.
+      const uniforms = (m as { uniforms?: Record<string, { value: unknown }> }).uniforms
+      for (const u of Object.values(uniforms ?? {}))
+        if ((u.value as Texture | null)?.isTexture) textures.add(u.value as Texture)
+    }
   })
   const compiled = gl.compileAsync(root, camera, scene)
   // One picture per frame: sending them all at once is a stutter of its own.
@@ -51,7 +65,7 @@ export function useAthlete(name: string, color: string, shadow: boolean): Loaded
 
   useEffect(() => {
     let gone = false
-    Promise.all([loadAthlete(name), loadMotions()])
+    Promise.all([timed(`pb:body:${name}`, loadBody(name)), loadMotions()])
       .then(async ([athlete, motions]) => {
         if (gone) return
         athlete.root.traverse((o) => {
@@ -61,9 +75,9 @@ export function useAthlete(name: string, color: string, shadow: boolean): Loaded
           m.receiveShadow = shadow
         })
         // If this fails the body is still shown; drawing it just costs a stutter.
-        await prepare(gl, athlete.root, camera, scene).catch(() => {})
+        await timed(`pb:prepare:${name}`, prepare(gl, athlete.root, camera, scene)).catch(() => {})
         if (gone) return
-        setLoaded({ athlete, controller: new Controller(athlete, motions) })
+        setLoaded({ athlete, controller: new Controller(athlete, motions, handFor(name)) })
       })
       .catch((e: unknown) => console.warn('[pickleball] player model', name, e))
     return () => {
@@ -80,10 +94,24 @@ export function useAthlete(name: string, color: string, shadow: boolean): Loaded
     shirt.emissiveIntensity = 0
   }, [loaded, color])
 
-  // Their own copies of the materials; shapes and pictures are shared.
+  // Optional looks (a VRM body's spring bones and outlines) follow the quality setting.
+  useEffect(() => {
+    const vrm = loaded?.athlete as Partial<VrmAthlete> | undefined
+    if (!vrm?.setQuality) return
+    const apply = (shadows: boolean) => vrm.setQuality!({ springs: shadows, outlines: shadows })
+    apply(useUi.getState().shadows)
+    return useUi.subscribe((s, prev) => {
+      if (s.shadows !== prev.shadows) apply(s.shadows)
+    })
+  }, [loaded])
+
+  // Their own copies of the materials; shapes and pictures are shared. A VRM body is
+  // all its own, and frees all of it.
   useEffect(
     () => () => {
-      if (loaded) for (const m of Object.values(loaded.athlete.materials)) m.dispose()
+      if (!loaded) return
+      for (const m of Object.values(loaded.athlete.materials)) m.dispose()
+      loaded.athlete.dispose?.()
     },
     [loaded],
   )

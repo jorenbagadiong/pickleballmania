@@ -1,4 +1,4 @@
-import { ATHLETES, parseLook } from '@pickleball/shared'
+import { ATHLETES, type Look, SECRET_LOOK, resolveLook } from '@pickleball/shared'
 import { type Bone, Group, type Material, type Object3D, type SkinnedMesh, Vector3 } from 'three'
 import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
@@ -71,13 +71,25 @@ export function loadMotions(): Promise<Motions> {
 
 const templates = new Map<string, Promise<GLTF>>()
 
+/**
+ * The secret developer athlete has no model of its own yet: until it does, it is drawn
+ * as this public one (see docs/tezuka.md).
+ */
+export const SECRET_LOOK_FALLBACK = 'm1' satisfies (typeof ATHLETES)[number]
+
+/** The model file a look is drawn with. */
+export function modelFor(look: string): string {
+  return look === SECRET_LOOK ? SECRET_LOOK_FALLBACK : look
+}
+
 function template(name: string): Promise<GLTF> {
-  let t = templates.get(name)
+  const file = modelFor(name)
+  let t = templates.get(file)
   if (!t) {
-    t = load(`${name}.glb`)
-    templates.set(name, t)
+    t = load(`${file}.glb`)
+    templates.set(file, t)
     // A failed download may be tried again.
-    t.catch(() => templates.delete(name))
+    t.catch(() => templates.delete(file))
   }
   return t
 }
@@ -99,6 +111,50 @@ export interface Athlete {
   rest: Rest
   all: Map<string, Object3D>
   materials: Record<string, Material>
+  /**
+   * What the paddle hangs from, when that isn't the hand bone in `all` (a VRM body:
+   * its drawn hand; see vrm.ts).
+   */
+  paddleMount?(bone: 'hand_l' | 'hand_r'): Object3D | undefined
+  /** Runs once the pose is written each frame (a VRM body copies it to its own skeleton). */
+  afterPose?(delta: number): void
+  /** Frees what only this body uses. */
+  dispose?(): void
+}
+
+/**
+ * The secret athlete's own model, if one has been put there (kept out of Git; see
+ * docs/tezuka-character.md). Without it, it is drawn as SECRET_LOOK_FALLBACK.
+ */
+export const SECRET_MODEL_URL = '/models/private/x1.vrm'
+
+/**
+ * Whether to ask for the secret model: only if the build found it, so that without it
+ * nobody's browser requests a file that isn't there. Tests can ask anyway with
+ * `?e2e&secretModel`.
+ */
+export function secretModelExpected(): boolean {
+  if (typeof __HAS_SECRET_MODEL__ !== 'undefined' && __HAS_SECRET_MODEL__) return true
+  if (typeof window === 'undefined') return false
+  const q = new URLSearchParams(window.location.search)
+  return q.has('e2e') && q.has('secretModel')
+}
+
+/**
+ * A body for a look: the secret athlete's own model if there is one and it loads,
+ * otherwise the GLB one (`standIn`; both replaceable in tests).
+ */
+export async function loadBody(
+  look: string,
+  standIn = loadAthlete,
+  ownModel = secretModelExpected(),
+): Promise<Athlete> {
+  if (look === SECRET_LOOK && ownModel) {
+    const { loadVrmAthlete } = await import('./vrm')
+    const own = await loadVrmAthlete(SECRET_MODEL_URL)
+    if (own) return own
+  }
+  return standIn(look)
 }
 
 export async function loadAthlete(name: string): Promise<Athlete> {
@@ -136,18 +192,20 @@ export async function loadAthlete(name: string): Promise<Athlete> {
 
 /**
  * Who everyone on a court looks like: whoever they chose, and otherwise by name, but
- * not like anyone else on the court while there are enough people to go round.
+ * not like anyone else on the court while there are enough people to go round. `look`
+ * comes from the server, which alone can give the secret one.
  */
 export function castFor(
   players: readonly { id: string; nickname: string; look?: string }[],
-): Map<string, string> {
-  const out = new Map<string, string>()
+): Map<string, Look> {
+  const out = new Map<string, Look>()
   const taken = new Set<string>()
   for (const p of players) {
-    const chosen = parseLook(p.look)
+    const chosen = resolveLook(p.look)
     if (chosen) {
       out.set(p.id, chosen)
-      taken.add(chosen)
+      // Nobody else looks like the model the secret athlete is drawn with, either.
+      taken.add(modelFor(chosen))
     }
   }
   for (const p of players) {

@@ -1,4 +1,4 @@
-import type { Camera } from 'three'
+import type { Camera, Object3D, Scene, WebGLRenderer } from 'three'
 import type { WorldSample } from '../net/snapshots'
 
 /**
@@ -39,4 +39,9 @@ export const frame = {
   cheerStrength: 0,
   /** The active camera (used by the debug hook to project world points). */
   camera: null as Camera | null,
+  /** The scene and renderer (read by the debug hook only). */
+  scene: null as Scene | null,
+  gl: null as WebGLRenderer | null,
+  /** The ball as drawn (set by <Ball/>), for effects that must meet it exactly. */
+  ballMesh: null as Object3D | null,
 }

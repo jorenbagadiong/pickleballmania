@@ -19,11 +19,15 @@ import {
   sanitizeNickname,
   isCheaterName,
   parseLook,
+  SECRET_LOOK,
+  type ZoneDebug,
   toWire,
 } from '@pickleball/shared'
 import { GameSimulation } from '../simulation/GameSimulation'
+import { parseZonePreset } from '../simulation/zone'
 import { COACH_ID, COACH_LOOK, PracticeSimulation } from '../simulation/PracticeSimulation'
 import { TournamentRunner } from '../tournament/TournamentRunner'
+import { type JoinAuth, devKeyMatches, grantsTezuka } from './devAuth'
 import { isHostMachine } from './hostMachine'
 import { releaseRoomCode, reserveRoomCode } from './roomCodes'
 import { listRoom, unlistRoom } from './roomDirectory'
@@ -42,10 +46,6 @@ export interface RoomCreateOptions {
  * commands into the simulation, runs it on a fixed timestep and mirrors its
  * state into the synchronized schema.
  */
-interface JoinAuth {
-  /** Joined from the computer running the server. */
-  onHost: boolean
-}
 
 export class PickleballRoom extends Room<{ state: GameState }> {
   override maxClients = 2
@@ -66,6 +66,10 @@ export class PickleballRoom extends Room<{ state: GameState }> {
   private readonly looks = new Map<string, string>()
   /** Players with held curves on (see onJoin). */
   private readonly cheaters = new Set<string>()
+  /** Sessions playing the secret developer athlete (see devAuth). */
+  private readonly tezukas = new Set<string>()
+  /** The secret athlete may play here: training, or a casual room created to allow it. */
+  private devPerks = false
 
   override onCreate(options: RoomCreateOptions & Record<string, unknown>): void {
     this.allowedOrigins = Array.isArray(options.allowedOrigins) ? options.allowedOrigins : []
@@ -82,6 +86,16 @@ export class PickleballRoom extends Room<{ state: GameState }> {
       )
       this.runner = new TournamentRunner(mode, this.courts, (id) => !this.dropped.has(id))
     } else this.courts = [this.sim]
+    // Never in a tournament: nobody there agreed to play against it.
+    this.devPerks = training !== null || (options.devPerks === true && !this.runner)
+    if (this.devPerks) {
+      // The secret athletes' TEZUKA ZONE, as strong as the server is set up for.
+      const preset = parseZonePreset(process.env.PICKLEBALL_ZONE_PRESET)
+      for (const court of this.courts) {
+        court.zoneIds = this.tezukas
+        court.zone.preset = preset
+      }
+    }
     this.code = reserveRoomCode()
     this.roomId = this.code
     this.state.roomCode = this.code
@@ -92,8 +106,10 @@ export class PickleballRoom extends Room<{ state: GameState }> {
       this.onMessage(ClientMsg.practice, (_client, msg: unknown) => training.setDrill(msg))
     } else this.list(mode)
 
-    // Anyone may change who they play as, at any time; everyone sees it.
+    // Anyone may change who they play as, at any time; everyone sees it. The secret
+    // athlete keeps their look, and nobody can choose it.
     this.onMessage(ClientMsg.look, (client, msg: unknown) => {
+      if (this.tezukas.has(client.sessionId)) return
       this.looks.set(client.sessionId, parseLook((msg as { look?: unknown } | null)?.look))
       this.syncState()
     })
@@ -133,7 +149,24 @@ export class PickleballRoom extends Room<{ state: GameState }> {
       })
       this.runner?.step60(ctx.dt)
       this.syncState()
+      if (this.zoneDebug && this.sim.tick % 4 === 0) this.sendZoneDebug()
     }, TICK_RATE)
+  }
+
+  /** Developer diagnostics for the secret athletes (ZoneDebug), never for anyone else. */
+  private readonly zoneDebug = process.env.PICKLEBALL_ZONE_DEBUG === '1'
+
+  private sendZoneDebug(): void {
+    for (const client of this.clients) {
+      if (!this.tezukas.has(client.sessionId)) continue
+      const court = this.courtOf(client.sessionId)
+      const msg: ZoneDebug = {
+        ...court.zone.diagnostics,
+        preset: court.zone.preset.name,
+        tick: court.tick,
+      }
+      client.send(ServerMsg.zoneDebug, msg)
+    }
   }
 
   /** The court someone is playing on (court 1 for everyone else). */
@@ -159,9 +192,14 @@ export class PickleballRoom extends Room<{ state: GameState }> {
     }))
   }
 
-  /** Becomes `client.auth`: whether they play on the computer running the server. */
-  override onAuth(_client: Client, _options: unknown, context: AuthContext): JoinAuth {
-    const auth = { onHost: isHostMachine(context.ip) }
+  /**
+   * Becomes `client.auth` (kept on the server): whether they play on the computer running
+   * the server, and sent the developer key. The key itself goes no further than here.
+   */
+  override onAuth(_client: Client, options: unknown, context: AuthContext): JoinAuth {
+    const opts = options && typeof options === 'object' ? (options as Record<string, unknown>) : {}
+    const auth: JoinAuth = { onHost: isHostMachine(context.ip), devKey: devKeyMatches(opts.devKey) }
+    delete opts.devKey
     if (this.allowedOrigins.length === 0) return auth
     const origin = context.headers.get('origin')?.replace(/\/$/, '')
     if (origin && this.allowedOrigins.includes(origin)) return auth
@@ -171,9 +209,17 @@ export class PickleballRoom extends Room<{ state: GameState }> {
   override onJoin(client: Client, options: { nickname?: unknown; look?: unknown } = {}): void {
     const nickname = sanitizeNickname(options.nickname)
     this.looks.set(client.sessionId, parseLook(options.look))
+    const auth = client.auth as JoinAuth | undefined
     // Held curves: only for "cheater" on the host's own computer, told to them alone.
-    if (isCheaterName(nickname) && (client.auth as JoinAuth | undefined)?.onHost === true) {
+    if (isCheaterName(nickname) && auth?.onHost === true) {
       this.cheaters.add(client.sessionId)
+      client.send(ServerMsg.cheats, { on: true })
+    }
+    // The developer's secret athlete: held curves too, and a look nobody else can have.
+    if (grantsTezuka(nickname, auth, this.devPerks)) {
+      this.tezukas.add(client.sessionId)
+      this.cheaters.add(client.sessionId)
+      this.looks.set(client.sessionId, SECRET_LOOK)
       client.send(ServerMsg.cheats, { on: true })
     }
     if (this.runner) {
@@ -252,6 +298,7 @@ export class PickleballRoom extends Room<{ state: GameState }> {
   override onLeave(client: Client): void {
     this.dropped.delete(client.sessionId)
     this.cheaters.delete(client.sessionId)
+    this.tezukas.delete(client.sessionId)
     if (this.runner) this.runner.leave(client.sessionId)
     else this.sim.removePlayer(client.sessionId)
     this.state.spectators.delete(client.sessionId)
@@ -359,6 +406,10 @@ function syncCourt(
   sb.vy = toWire(b.vy, WIRE.ballSpeed)
   sb.vz = toWire(b.vz, WIRE.ballSpeed)
   sb.curve = toWire(b.curve ?? 0, WIRE.curve)
+  sb.steerX = toWire(b.steerX ?? 0, WIRE.steer)
+  sb.steerZ = toWire(b.steerZ ?? 0, WIRE.steer)
+  // Whom that pull is for, only while there is one on the wire.
+  sb.steerTarget = sb.steerX !== 0 || sb.steerZ !== 0 ? sim.zoneTargetId : ''
   sb.visible = b.visible
   sb.held = b.held
   sb.bounced = sim.ballBounced
