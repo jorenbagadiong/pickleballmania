@@ -1,7 +1,7 @@
 /**
  * The secret developer athlete (docs/tezuka.md), through the real UI against the real
- * server. Every browser here is on the computer running the server, so the host check
- * passes for all of them: what tells them apart is the key and the room.
+ * server. What tells the browsers apart is the key and the room; where they connect from
+ * does not matter (server unit tests cover a friend on another computer).
  */
 import { type Browser, type Page, expect, test } from '@playwright/test'
 import { E2E_DEV_KEY } from '../playwright.config'

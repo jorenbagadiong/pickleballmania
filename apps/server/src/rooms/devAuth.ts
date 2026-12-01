@@ -3,8 +3,9 @@ import { isTezukaName } from '@pickleball/shared'
 
 /**
  * The developer's secret athlete. A name anyone can type, so it takes all of: the name,
- * the computer running the server, the developer key (PICKLEBALL_DEV_KEY, set where the
- * server runs and nowhere else), and a room that allows it.
+ * the developer key (PICKLEBALL_DEV_KEY, set where the server runs and nowhere else), and
+ * a room that allows it. From any computer: a friend who has been told the key may play it
+ * too. The key is the only secret, so the server refuses keys shorter than 12 characters.
  */
 
 /** Shorter keys are too easy to guess: the feature stays off. */
@@ -37,17 +38,20 @@ export function devKeyMatches(given: unknown, env: NodeJS.ProcessEnv = process.e
 
 /** What the room knows about someone joining: from onAuth (never sent to anyone). */
 export interface JoinAuth {
-  /** Joined from the computer running the server. */
+  /** Joined from the computer running the server (only the `cheater` name needs this). */
   onHost: boolean
   /** Sent the developer key. */
   devKey: boolean
 }
 
-/** Whether this person plays the secret athlete, with held curves. */
+/**
+ * Whether this person plays the secret athlete, with held curves. Where they play from
+ * does not matter: knowing the key does.
+ */
 export function grantsTezuka(
   nickname: string,
   auth: Partial<JoinAuth> | undefined,
   roomAllows: boolean,
 ): boolean {
-  return roomAllows && isTezukaName(nickname) && auth?.onHost === true && auth.devKey === true
+  return roomAllows && isTezukaName(nickname) && auth?.devKey === true
 }

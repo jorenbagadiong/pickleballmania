@@ -23,15 +23,13 @@ court, nobody else is cast as `m1` if there is another athlete to go round.
 
 ## Who gets it
 
-All four, checked on the server (`apps/server/src/rooms/devAuth.ts`):
+All three, checked on the server (`apps/server/src/rooms/devAuth.ts`):
 
 1. The nickname is `Tezuka`, trimmed and in any capitals (`isTezukaName`).
-2. The player is on the computer running the server (`isHostMachine`, the same check
-   the `cheater` name uses).
-3. The player sent the developer key, and it matches `PICKLEBALL_DEV_KEY`. The two are
+2. The player sent the developer key, and it matches `PICKLEBALL_DEV_KEY`. The two are
    compared as SHA-256 digests with `timingSafeEqual`. If the variable is missing or
    shorter than 12 characters, nobody gets the athlete.
-4. The room allows it:
+3. The room allows it:
    - training rooms always do;
    - a casual room does only if it was created with `devPerks: true`. On the start
      screen that is the **Allow developer abilities in the room I create** box: unticked
@@ -41,6 +39,19 @@ All four, checked on the server (`apps/server/src/rooms/devAuth.ts`):
 
 If any one is missing, the player is an ordinary player under that name. There is no
 error message, so a wrong key reveals nothing.
+
+**From any computer.** Where the player connects from does not matter: a friend on their
+own laptop who has been told the key plays Tezuka exactly as the developer does, and two
+people may both play it in one room. (Until December 2026 the player also had to be on the
+computer running the server. The `cheater` name still needs that.) So the key is the only
+secret:
+
+- Give it only to people you want playing Tezuka, and change `PICKLEBALL_DEV_KEY` (then
+  restart the server) to take it away again. Sessions already granted keep it until they
+  leave.
+- Use a long random key: anyone who can reach the server can try keys.
+- On the same Wi-Fi the game connects with plain `ws://`, so the key crosses the network
+  unencrypted. Tailscale encrypts the connection; a deployed server should use `wss://`.
 
 The grant belongs to the session:
 

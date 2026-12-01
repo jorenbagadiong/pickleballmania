@@ -33,14 +33,21 @@ describe('the developer key', () => {
 
 describe('who plays the secret athlete', () => {
   const ok = { onHost: true, devKey: true }
+  const friend = { onHost: false, devKey: true }
 
-  it('takes the name (any capitals), the host computer, the key and a room allowing it', () => {
+  it('takes the name (any capitals), the key and a room allowing it', () => {
     expect(grantsTezuka('Tezuka', ok, true)).toBe(true)
     expect(grantsTezuka('  tEZUKA ', ok, true)).toBe(true)
   })
 
+  it('a friend on another computer who knows the key plays it too', () => {
+    expect(grantsTezuka('Tezuka', friend, true)).toBe(true)
+    expect(grantsTezuka('Tezuka', friend, false)).toBe(false)
+    expect(grantsTezuka('Tezuka', { onHost: false, devKey: false }, true)).toBe(false)
+    expect(grantsTezuka('Bob', friend, true)).toBe(false)
+  })
+
   it('any one missing is a normal player', () => {
-    expect(grantsTezuka('Tezuka', { onHost: false, devKey: true }, true)).toBe(false)
     expect(grantsTezuka('Tezuka', { onHost: true, devKey: false }, true)).toBe(false)
     expect(grantsTezuka('Tezuka', ok, false)).toBe(false)
     expect(grantsTezuka('Tezuka', undefined, true)).toBe(false)
