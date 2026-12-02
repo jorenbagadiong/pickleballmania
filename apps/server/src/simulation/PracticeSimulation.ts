@@ -179,7 +179,8 @@ export class PracticeSimulation extends GameSimulation {
     const from = { x: coach.x, y: FEED_HEIGHT, z: coach.z + 0.4 }
     const hard = this.rng() < smash
     const spin = this.spinNow()
-    this.launch(from, solveShot(from, target, hard ? 0.9 : power, 0, spin))
+    const shot = solveShot(from, target, hard ? 0.9 : power, 0, spin)
+    this.launch(from, shot)
     // An ordinary shot in the middle of a rally: volleys are allowed.
     this.rally.startServe(1, 0)
     this.rally.isServe = false
@@ -202,6 +203,12 @@ export class PracticeSimulation extends GameSimulation {
       perfect: false,
       timing: 0,
       jump: false,
+      vx: shot.x,
+      vy: shot.y,
+      vz: shot.z,
+      // The machine's feed: not a serve, and never the secret athlete.
+      serve: false,
+      zone: false,
     })
   }
 

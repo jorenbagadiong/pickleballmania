@@ -12,8 +12,8 @@ Phase D3, the ball's energy trail. Everything here is drawing only:
 | ----- | ---------------------------------- | --------- |
 | D1    | Zone field and visual-state basis  | Done      |
 | D2    | Ball attraction and energy streams | Done      |
-| D3    | Curved ball trails                 | In review |
-| D4    | Paddle impact and shockwave        | Not yet   |
+| D3    | Curved ball trails                 | Done      |
+| D4    | Paddle impact and shockwave        | In review |
 | D5    | Cinematic ability introduction     | Not yet   |
 | D6    | Performance, accessibility, polish | Not yet   |
 
@@ -639,6 +639,190 @@ the tests run. All 21 were caught; the logs are kept as evidence.
   - **the length or speed slider not wired up** (two checks);
   - **the trail tinted whatever the zone's state;**
   - **reduced motion ignored.**
+
+## Paddle impact (D4)
+
+When the secret athlete returns the ball, three things show at the moment of contact:
+
+- a compact energy burst at the contact point;
+- a shockwave ring across the return direction, growing and fading;
+- particles flying out along the return direction.
+
+The whole effect is over in 0.45 s.
+
+### What triggers it (the server, only)
+
+The trigger is the server's own `hit` event. `GameSimulation.tryHit()` sends it only on
+the path that met the ball and launched it. Every failed path returns before it:
+
+- no swing, or the swing's window has passed;
+- the player may not hit now;
+- nothing in reach;
+- a kitchen fault;
+- waiting for the bounce.
+
+Since D4 the event also carries:
+
+| Field        | Value                                                                      |
+| ------------ | -------------------------------------------------------------------------- |
+| `vx, vy, vz` | The `Shot` the server just passed to `launch()`: the exact launch velocity |
+| `serve`      | `true` from `requestServe` (anyone's, the coach's included)                |
+| `zone`       | `zoneIds.has(id)`: the court's `zoneIds` is the room's `tezukas` set       |
+
+`tezukas` is added to only in `onJoin` under `grantsTezuka` (the name, the developer
+key and a room that allows it), and removed when the player leaves. Rooms without
+developer abilities and tournaments keep an empty set. So `zone` is the server's grant
+itself, never a name, look or room.
+
+The coach's feed carries its own launch velocity, `serve: false` and `zone: false`. The
+coach's serves are serves; its returns are ordinary hits.
+
+**The client shows an impact only for an event that is** a `hit`, `zone === true`,
+`serve === false`, with finite contact and velocity, by a player on the court in focus
+(`impactSkip` in `apps/client/src/ball/impact/impactFx.ts`). A successful return means
+the server accepted the contact and launched the ball. Where it lands doesn't matter.
+
+### Where it lives
+
+All in `apps/client/src/ball/impact/`:
+
+| File                   | What                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `impactFx.ts`          | The trigger rule, de-duplication, scheduling, the slot pool, look, quality, debug info |
+| `impactResources.ts`   | The shaders, geometry and materials, with `dispose()`                                  |
+| `PaddleImpact.tsx`     | The component: steps the pool each frame, two draws while showing, none otherwise      |
+| `GamePaddleImpact.tsx` | Feeds it the game's server events; mounted only while a secret athlete plays           |
+
+`session.ts` now hands each event's listeners its display time (`at`). It also counts
+how many times the queued effects have been dropped (`fxEpoch`).
+
+### When it shows
+
+- **At the event's display time:** the moment the drawn world reaches the server tick
+  of the hit, the same time the game's own hit flash uses. The local athlete sees it on
+  the server's confirmation (no prediction), as for the flash.
+- **De-duplicated:** by court, tick and hitter, the last 32 remembered. The server sends
+  one per launch.
+- **Dropped if more than 1 s late** (a hidden or stalled tab), as `Effects` drops events.
+- **Bounded:** 3 slots, the oldest replaced; at most 8 waiting; logs of 64.
+
+**A new serve** (the phase turning to serving) marks a rally boundary at the room's
+server tick:
+
+- impacts already showing finish their 0.45 s;
+- impacts still waiting from before the boundary are dropped;
+- a hit from before it that arrives later is refused (`previous-rally`).
+
+So no impact from the previous rally can appear once the next one has begun.
+
+**Everything is cleared on:**
+
+- a new room, a court change, leaving, or losing the connection for good (`fxEpoch`). This
+  also forgets the rally boundary, since server ticks start again in another room;
+- unmount.
+
+A short drop that reconnects to the same room clears nothing.
+
+A player leaving the court takes their waiting and showing impacts along.
+
+### How it looks
+
+- **Colours:** the TEZUKA ZONE palette (white core, cyan, blue), blended rather than
+  added, as D3 is.
+- **Size:** `power` sets the size (0.75 to 1.35); a jump smash adds 35%.
+- **Brightness:** a perfect return is brighter and whiter (1.6×).
+- **Burst:** faces the camera, gone within the first 40%.
+- **Ring:** grows to about half a metre (× size) as it thins and fades.
+- **Particles:** fly in a cone round the server's launch direction, slowing.
+- **Never over the ball:** the D3 trail's screen-space mask leaves the ball's disc
+  untouched.
+
+### Quality and reduced motion
+
+| Step           | Particles | Ring         | Draw calls while showing |
+| -------------- | --------- | ------------ | ------------------------ |
+| high           | 24        | expands      | 2                        |
+| medium         | 14        | expands      | 2                        |
+| low            | 6         | expands      | 2                        |
+| reduced motion | 0         | still, fades | 1                        |
+
+Nothing is drawn, and no uniforms are written, while no impact shows.
+
+### Developer viewer
+
+The **Paddle impact (D4)** row has these controls:
+
+- on and off (off by default, so D1 to D3 preview as before);
+- **show one**;
+- power, direction, **perfect** and **jump smash**.
+
+**show one** feeds the same code a preview event shaped like the server's. It is never
+sent anywhere. Quality steps and reduced motion are shared with the zone. Scriptable
+through `__VIEWER__.set({ impact, impactPreview })` and `__VIEWER__.fireImpact()`.
+
+### Debug hook
+
+- `__PB__.paddleImpact()`: what is showing and waiting, every hit event the effect was
+  given and what became of it (shown, or skipped and why), and mount and disposal counts.
+- `__PB__.fxLog()`: every server event as the page received it, recorded independently
+  of the effect (the browser tests compare the two).
+
+### Tests
+
+- **`apps/server/test/hitEvent.test.ts`** (14):
+  - each return's and serve's velocity and contact are exactly what `launch()` was given;
+  - `zone` only for the granted athlete, following the grant as the room keeps it;
+  - a player named Tezuka without the grant gets none;
+  - the coach never carries `zone`, in the feed, its serves or its returns.
+  - **No `hit` at all for:**
+    - a swing with nothing in reach;
+    - a late swing;
+    - a kitchen fault;
+    - waiting for a bounce;
+    - a two-bounce wait;
+    - a second click in one swing.
+- **`apps/client/test/paddleImpact.test.ts`** (18):
+  - the trigger rule over every case;
+  - shown once, at its moment, at the server contact along the server velocity;
+  - duplicates, stale events, the bounded pool and queue, clearing, a player leaving;
+  - a new rally: a showing impact completes; waiting and late previous-rally hits are
+    never shown; a room or court change still clears all;
+  - two athletes;
+  - the size and brightness scaling;
+  - quality and reduced motion;
+  - resources and disposal.
+- **`e2e/paddleImpact.spec.ts`** (5), comparing each view's impacts with the server's
+  hits as that page received them:
+  - **training:**
+    - missed swings reach the server (the swing count goes up) but send no hit and draw
+      nothing;
+    - every return is one impact, at its contact, along its velocity;
+    - the coach's hits are turned away as `not-zone`;
+    - each hit's velocity matches the ball the server then replicated;
+    - two draws and the step's particles while showing;
+    - freed on leaving;
+  - **an ordinary player:** no impact mounted at all;
+  - **the athlete's own serve:** `zone` but a serve, so no impact;
+  - **two secret athletes in doubles:** each return is its hitter's own impact, in both
+    athletes' views;
+  - **the viewer:** quality steps, reduced motion, nothing drawn once over, freed when
+    turned off.
+
+**Mutation checks.** All 12 were caught:
+
+- **Server:** `zone` true for every return; a serve not flagged; a wrong velocity
+  component; the coach's feed granted.
+- **Client:** `zone` ignored; serves not excluded; no de-duplication; the direction
+  flipped; stale events shown; reduced motion ignored.
+- **Wiring:** the client forging `zone`; the display time ignored.
+
+A further 5 for the rally boundary were also caught:
+
+- a new serve clearing what shows (the earlier behaviour);
+- a new rally stopping showing impacts;
+- waiting previous-rally impacts kept;
+- late previous-rally hits accepted;
+- the boundary never marked.
 
 ## Browser test record (D3)
 

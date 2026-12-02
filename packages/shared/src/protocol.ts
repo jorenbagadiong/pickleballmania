@@ -272,6 +272,20 @@ export type FxEvent =
       timing: number
       /** A jump smash. */
       jump: boolean
+      /**
+       * The velocity the server launched the ball with for this hit (m/s): the shot's actual
+       * direction. Only ever the server's own result; nothing is estimated from it.
+       */
+      vx: number
+      vy: number
+      vz: number
+      /** A serve, not a return. */
+      serve: boolean
+      /**
+       * The hitter holds the server's TEZUKA grant (is in the court's `zoneIds`). Never
+       * true for anyone else, whatever their name, look or room.
+       */
+      zone: boolean
     }
   | { kind: 'bounce'; x: number; z: number; inBounds: boolean }
   | { kind: 'net'; x: number; y: number; z: number }

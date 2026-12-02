@@ -13,6 +13,8 @@ import {
   type WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { ImpactState, paddleImpacts } from '../ball/impact/impactFx'
+import { PaddleImpact } from '../ball/impact/PaddleImpact'
 import { BallTrail, type TrailSource } from '../ball/trail/BallTrail'
 import { ballTrails, LENGTH_RANGE, SPEED_RANGE } from '../ball/trail/ballTrailFx'
 import { Lights } from '../court/Arena'
@@ -103,6 +105,25 @@ function PreviewBall({
     </mesh>
   )
 }
+
+/** D4 preview: the shot a preview impact shows, as a server `hit` would carry it. */
+interface ImpactPreview {
+  power: number
+  perfect: boolean
+  jump: boolean
+  /** Return direction round the vertical (degrees; 0 = +z) and above level. */
+  angle: number
+  rise: number
+}
+const IMPACT_PREVIEW: ImpactPreview = {
+  power: 0.5,
+  perfect: false,
+  jump: false,
+  angle: 20,
+  rise: 12,
+}
+/** The viewer has no game clock: impacts are timed by the page's own. */
+const viewerClock = () => performance.now() / 1000
 
 /** The renderer, scene and camera, for checks that draw a frame on demand. */
 interface Three {
@@ -558,6 +579,45 @@ export function Viewer() {
   const [trailOn, setTrailOn] = useState(false)
   const [trailLength, setTrailLength] = useState(1)
   const [trailSpeed, setTrailSpeed] = useState(1)
+  /** D4 paddle impact preview: off by default; each press shows one, as a server hit would. */
+  const [impactOn, setImpactOn] = useState(false)
+  const [impact, setImpact] = useState<ImpactPreview>(IMPACT_PREVIEW)
+  const impactNow = useRef(impact)
+  impactNow.current = impact
+  const [impactState] = useState(() => new ImpactState())
+  const impactTick = useRef(0)
+  const fireImpact = useCallback(() => {
+    const p = impactNow.current
+    const a = (p.angle * Math.PI) / 180
+    const e = (p.rise * Math.PI) / 180
+    const speed = 8 + 14 * p.power
+    impactTick.current += 1
+    // A preview event shaped as the server's: never sent anywhere, drawn here only.
+    impactState.receive(
+      {
+        kind: 'hit',
+        slot: 0,
+        id: 'viewer',
+        x: 0.45,
+        y: 1.05,
+        z: 0.55,
+        power: p.power,
+        spin: 0,
+        perfect: p.perfect,
+        timing: 0,
+        jump: p.jump,
+        vx: Math.sin(a) * Math.cos(e) * speed,
+        vy: Math.sin(e) * speed,
+        vz: Math.cos(a) * Math.cos(e) * speed,
+        serve: false,
+        zone: true,
+        tick: impactTick.current,
+        court: 0,
+      },
+      viewerClock(),
+      () => true,
+    )
+  }, [impactState])
   const three = useRef<Three | null>(null)
   const [ballPreview, setBallPreview] = useState<BallPreview>(BALL_PREVIEW)
   const ballAt = useRef(ballPreview)
@@ -691,7 +751,11 @@ export function Viewer() {
           trail?: boolean
           trailLength?: number
           trailSpeed?: number
+          impact?: boolean
+          impactPreview?: Partial<ImpactPreview>
         }) => {
+          if (o.impact !== undefined) setImpactOn(o.impact)
+          if (o.impactPreview) setImpact((i) => ({ ...i, ...o.impactPreview }))
           if (o.zoneRibbons !== undefined) setZoneRibbons(o.zoneRibbons)
           if (o.trail !== undefined) setTrailOn(o.trail)
           if (o.trailLength !== undefined) setTrailLength(o.trailLength)
@@ -788,6 +852,12 @@ export function Viewer() {
         },
         /** D3: the trail never over the ball (see trailMaskCheck). */
         trailMask: () => trailMaskCheck(three.current),
+        /** D4: shows one impact now, as a server hit with the preview's settings would. */
+        fireImpact: () => {
+          if (!paddleImpacts.has('viewer')) return false
+          fireImpact()
+          return true
+        },
         /** Back to playing the chosen animation. */
         unfreeze: () => {
           freeze.on = false
@@ -830,7 +900,7 @@ export function Viewer() {
         },
       },
     })
-  }, [loaded, error, hand])
+  }, [loaded, error, hand, fireImpact])
 
   const s = loaded?.stats
   const live = glRef.current?.info
@@ -878,6 +948,15 @@ export function Viewer() {
             paused={paused}
           />
         )}
+        {impactOn && (
+          <PaddleImpact
+            id="viewer"
+            state={impactState}
+            tier={zoneTierChoice}
+            reducedMotion={zoneReduced}
+            clock={viewerClock}
+          />
+        )}
         {loaded && (
           <Body
             loaded={loaded}
@@ -891,7 +970,7 @@ export function Viewer() {
       </Canvas>
       <div
         data-testid="viewer-panel"
-        className="absolute left-3 top-3 w-80 space-y-2 rounded-xl bg-slate-900/85 p-3 text-xs text-slate-100"
+        className="absolute left-3 top-3 max-h-[calc(100%-1.5rem)] w-80 space-y-2 overflow-y-auto rounded-xl bg-slate-900/85 p-3 text-xs text-slate-100"
       >
         <div className="text-sm font-semibold">Character viewer (dev only)</div>
         <input
@@ -1083,6 +1162,61 @@ export function Viewer() {
               onChange={(e) => setTrailSpeed(Number(e.currentTarget.value))}
             />
           </label>
+        </div>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1" data-testid="impact-preview">
+          <span className="col-span-2 font-semibold">
+            Paddle impact (D4) <span className="font-normal text-slate-400">· quality as zone</span>
+          </span>
+          <button
+            data-testid="impact-toggle"
+            className={button(impactOn)}
+            onClick={() => setImpactOn((x) => !x)}
+          >
+            {impactOn ? 'impact on' : 'impact off'}
+          </button>
+          <button
+            data-testid="impact-fire"
+            className={button(false)}
+            disabled={!impactOn}
+            onClick={fireImpact}
+          >
+            show one
+          </button>
+          <label className="flex items-center gap-1">
+            power {impact.power.toFixed(2)}
+            <input
+              data-testid="impact-power"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={impact.power}
+              onChange={(e) => setImpact((i) => ({ ...i, power: Number(e.currentTarget.value) }))}
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            direction
+            <input
+              type="range"
+              min={-180}
+              max={180}
+              step={5}
+              value={impact.angle}
+              onChange={(e) => setImpact((i) => ({ ...i, angle: Number(e.currentTarget.value) }))}
+            />
+          </label>
+          <button
+            className={button(impact.perfect)}
+            onClick={() => setImpact((i) => ({ ...i, perfect: !i.perfect }))}
+          >
+            perfect
+          </button>
+          <button
+            className={button(impact.jump)}
+            onClick={() => setImpact((i) => ({ ...i, jump: !i.jump }))}
+          >
+            jump smash
+          </button>
         </div>
         {error && <div className="text-red-300">{error}</div>}
         {s && (

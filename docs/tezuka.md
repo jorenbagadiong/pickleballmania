@@ -15,8 +15,9 @@ deliberately overpowered and never available in tournaments.
 | Done    | The model, `x1.vrm`, built automatically from a CC0 VRoid sample ([tools/characters/x1](../tools/characters/x1/README.md)) |
 | Done    | The zone field and its visual states (Phase D1, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                    |
 | Done    | The attraction ribbons (Phase D2, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                                  |
-| Done    | The ball's energy trail (Phase D3, in review, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                      |
-| Not yet | The other zone effects (Phases D4 to D6)                                                                                   |
+| Done    | The ball's energy trail (Phase D3, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                                 |
+| Done    | The paddle impact (Phase D4, in review, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                            |
+| Not yet | The other zone effects (Phases D5 and D6)                                                                                  |
 
 **Model fallback:** `x1` has no model yet, so it is drawn with the public athlete `m1`
 (`SECRET_LOOK_FALLBACK` in `apps/client/src/players/athlete/assets.ts`). While it is on
@@ -129,6 +130,11 @@ them.
 - Since Phase D2, `BallState.steerTarget` names the player the pull is for (the athlete
   `zonePlayer()` picked), or `''` while there is no pull. It is read-only: only the
   attraction effects read it, and nothing on the server reads it back.
+- Since Phase D4, every `hit` event (`ServerMsg.fx`) also carries the velocity the
+  server launched the ball with (`vx`, `vy`, `vz`), whether it was a serve (`serve`), and
+  whether the hitter holds the grant (`zone`: in the court's `zoneIds`, the room's
+  `tezukas`). It is event data only: hit detection, physics, scoring and authorization
+  are unchanged. The coach's feed is never a serve and never `zone`.
 
 ### Who it works for
 

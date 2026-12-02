@@ -510,6 +510,11 @@ export class GameSimulation {
       perfect: false,
       timing: 0,
       jump: false,
+      vx: v.x,
+      vy: v.y,
+      vz: v.z,
+      serve: true,
+      zone: this.zoneIds.has(p.id),
     })
   }
 
@@ -755,7 +760,8 @@ export class GameSimulation {
       MAX_BOOST,
       rallyHeat(this.rallyShots + 1) + (perfect ? PERFECT_BOOST : 0) + (jumped ? JUMP_BOOST : 0),
     )
-    this.launch(from, solveShot(from, target, swing.power, boost, swing.spin))
+    const shot = solveShot(from, target, swing.power, boost, swing.spin)
+    this.launch(from, shot)
 
     swing.hit = true
     this.rally.onHit(p.slot)
@@ -775,6 +781,11 @@ export class GameSimulation {
       perfect,
       timing,
       jump: jumped,
+      vx: shot.x,
+      vy: shot.y,
+      vz: shot.z,
+      serve: false,
+      zone: this.zoneIds.has(p.id),
     })
     return true
   }

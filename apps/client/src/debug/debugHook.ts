@@ -13,6 +13,7 @@ import {
   startBallLog,
 } from '../net/session'
 import { FACE_CENTER } from '../players/athlete/grip'
+import { impactCounts, paddleImpacts } from '../ball/impact/impactFx'
 import { ballTrails, trailCounts } from '../ball/trail/ballTrailFx'
 import { zoneFields, zoneFxCounts } from '../players/zone/zoneFx'
 import { useUi } from '../state/store'
@@ -186,6 +187,26 @@ export function installDebugHook(): void {
         }
       },
       /**
+       * From the first call on: every server event for the court in focus as received,
+       * with the time it is to be shown (bounded), independently of any effect.
+       */
+      fxLog: () => startFxLog(),
+      /**
+       * The paddle impact (Phase D4) as drawn: what is showing and waiting, every event
+       * it was given and what became of it (bounded log), and why any were skipped.
+       */
+      paddleImpact: () => ({
+        impacts: [...paddleImpacts.values()].map((i) => ({
+          ...i,
+          skipped: { ...i.skipped },
+          log: i.log.map((r) => ({ ...r })),
+          slots: i.slots.map((s) => ({ ...s })),
+          mask: { ...i.mask },
+        })),
+        ...impactCounts,
+        at: frame.now,
+      }),
+      /**
        * From the first call on: where the ball was drawn on every frame it was drawn
        * (`[t, x, y, z, inPlay, rally]`, world m, by frame time), recorded as it is drawn,
        * independently of any effect. `inPlay` is 0 while it is held for a serve; `rally`
@@ -226,6 +247,20 @@ export function installDebugHook(): void {
       },
     },
   })
+}
+
+/** Every server event received since `fxLog()` was first called (bounded). */
+const fxLog: Array<Record<string, unknown>> = []
+let fxLogOn = false
+function startFxLog(): Array<Record<string, unknown>> {
+  if (!fxLogOn) {
+    fxLogOn = true
+    onFx((e, at) => {
+      fxLog.push({ ...e, at })
+      if (fxLog.length > 600) fxLog.shift()
+    })
+  }
+  return fxLog.map((e) => ({ ...e }))
 }
 
 /** The drawn ball, frame by frame (bounded): `[t, x, y, z, inPlay, rally]`. */

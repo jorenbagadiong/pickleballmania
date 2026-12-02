@@ -124,11 +124,24 @@ export const prediction = new LocalPrediction()
 
 /** Effects waiting until the interpolated world reaches the moment they happened. */
 export const pendingFx: Array<FxMessage & { at: number }> = []
-type FxListener = (e: FxMessage) => void
+/** Each event, and the local time it is to be shown at (as queued in `pendingFx`). */
+type FxListener = (e: FxMessage, at: number) => void
 const fxListeners = new Set<FxListener>()
 export function onFx(cb: FxListener): () => void {
   fxListeners.add(cb)
   return () => fxListeners.delete(cb)
+}
+let fxEpochCount = 0
+/**
+ * Goes up whenever the queued effects are dropped (a new room, another court in focus,
+ * leaving): effects keeping their own queue drop theirs too.
+ */
+export function fxEpoch(): number {
+  return fxEpochCount
+}
+function clearPendingFx(): void {
+  pendingFx.length = 0
+  fxEpochCount += 1
 }
 
 let room: Room | null = null
@@ -292,7 +305,7 @@ function onState(r: Room, state: StateView): void {
   const was = focus
   focus = chooseFocus(courts, r.sessionId)
   if (focus !== was) {
-    pendingFx.length = 0
+    clearPendingFx()
     prediction.reset()
   }
   const court = courts[focus] ?? state
@@ -404,7 +417,7 @@ function attach(r: Room): void {
   leavingOnPurpose = false
   resetCourts()
   prediction.reset()
-  pendingFx.length = 0
+  clearPendingFx()
   lastUiKey = ''
   lastTournament = ''
   saveSession(r)
@@ -422,7 +435,7 @@ function attach(r: Room): void {
     if (e.court !== focus) return // other courts are seen, not heard
     const at = focused().displayTimeFor(e.tick * FIXED_DT) ?? nowSeconds()
     pendingFx.push({ ...e, at })
-    for (const cb of fxListeners) cb(e)
+    for (const cb of fxListeners) cb(e, at)
   })
   r.onMessage(ServerMsg.cheats, (m: { on?: unknown }) => useUi.setState({ cheats: m.on === true }))
   r.onMessage(ServerMsg.zoneDebug, (m: ZoneDebug) => {
@@ -481,7 +494,7 @@ function detach(): void {
   room = null
   resetCourts()
   prediction.reset()
-  pendingFx.length = 0
+  clearPendingFx()
 }
 
 /**
