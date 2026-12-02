@@ -1,13 +1,14 @@
 import { useFrame } from '@react-three/fiber'
-import { BALL_RADIUS, SERVE_HOLD_FORWARD, SERVE_HOLD_HEIGHT } from '@pickleball/shared'
+import { SERVE_HOLD_FORWARD, SERVE_HOLD_HEIGHT } from '@pickleball/shared'
 import { useEffect, useMemo, useRef } from 'react'
 import { CanvasTexture, Color, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import { SPIN_COLOR } from '../game/colors'
 import { frame } from '../game/frame'
 import { useUi } from '../state/store'
+import { BALL_VISUAL_RADIUS } from './trail/ballTrailFx'
 
 /** Drawn a bit larger than a real ball so it stays readable from the camera. */
-const VISUAL_RADIUS = BALL_RADIUS * 1.7
+const VISUAL_RADIUS = BALL_VISUAL_RADIUS
 const TRAIL_LENGTH = 10
 /** A curving ball leaves a longer trail, so the bend shows. */
 const SPIN_TRAIL_LENGTH = 22
@@ -103,7 +104,8 @@ export function Ball() {
     }
     const tg = trail.current
     if (tg) {
-      tg.visible = hist.length > 1
+      // The secret athlete's energy trail (D3) shows the flight instead, when it is drawn.
+      tg.visible = hist.length > 1 && !frame.ballTrailFx
       tg.children.forEach((child, i) => {
         const p = hist[i + 1]
         child.visible = !!p

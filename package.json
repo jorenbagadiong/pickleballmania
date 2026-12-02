@@ -24,7 +24,8 @@
     "format:check": "prettier --check .",
     "test": "yarn workspaces foreach -Av run test",
     "test:e2e": "playwright test",
-    "check": "yarn typecheck && yarn lint && yarn format:check && yarn test && yarn build"
+    "build:check": "yarn workspace @pickleball/client build --outDir dist-check",
+    "check": "yarn typecheck && yarn lint && yarn format:check && yarn test && yarn build:check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

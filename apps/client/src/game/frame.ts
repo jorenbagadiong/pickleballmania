@@ -44,4 +44,6 @@ export const frame = {
   gl: null as WebGLRenderer | null,
   /** The ball as drawn (set by <Ball/>), for effects that must meet it exactly. */
   ballMesh: null as Object3D | null,
+  /** The secret athlete's energy trail (D3) is drawn for the ball: its dot trail stands aside. */
+  ballTrailFx: false,
 }

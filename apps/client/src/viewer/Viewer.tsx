@@ -7,11 +7,14 @@ import {
   type Mesh,
   NeutralToneMapping,
   type Object3D,
+  type Scene,
   type Texture,
   Vector3,
   type WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { BallTrail, type TrailSource } from '../ball/trail/BallTrail'
+import { ballTrails, LENGTH_RANGE, SPEED_RANGE } from '../ball/trail/ballTrailFx'
 import { Lights } from '../court/Arena'
 import { type Athlete, loadAthlete, loadMotions } from '../players/athlete/assets'
 import { Controller, type Input } from '../players/athlete/controller'
@@ -22,7 +25,7 @@ import type { ShotInfo } from '../players/athlete/strokes'
 import { type VrmAthlete, loadVrmAthlete } from '../players/athlete/vrm'
 import { Paddle } from '../players/Paddle'
 import { type ZoneBall, ZoneField } from '../players/zone/ZoneField'
-import type { ZoneState, ZoneTarget, ZoneTier } from '../players/zone/zoneFx'
+import { pullLevel, type ZoneState, type ZoneTarget, type ZoneTier } from '../players/zone/zoneFx'
 import { useUi } from '../state/store'
 
 /*
@@ -44,6 +47,8 @@ interface BallPreview {
   angle: number
   height: number
   moving: boolean
+  /** While moving (D3): a straight line in at a steady height, instead of the bend. */
+  straight: boolean
   /** Direction of the pull in degrees (0 = +x), or null: straight at the athlete. */
   pullAngle: number | null
 }
@@ -52,12 +57,16 @@ const BALL_PREVIEW: BallPreview = {
   angle: 25,
   height: 0.9,
   moving: false,
+  straight: false,
   pullAngle: null,
 }
 /** A full approach of the moving preview ball (s). */
 const FLY_IN_SECONDS = 1.8
 
-/** The preview ball: placed from the controls, or flying in toward the athlete on a bend. */
+/**
+ * The preview ball: placed from the controls, or flying in toward the athlete on a bend
+ * (or, for D3, in a straight line). Each loop starts again far out: a jump, as a reset is.
+ */
 function PreviewBall({
   at,
   paused,
@@ -79,8 +88,10 @@ function PreviewBall({
     if (b.moving) {
       const k = (t.current % FLY_IN_SECONDS) / FLY_IN_SECONDS
       distance = 7 - 5.8 * k
-      angle = b.angle + 35 * (1 - k)
-      height = 0.6 + 0.9 * Math.sin(Math.PI * Math.min(1, k * 1.2))
+      if (!b.straight) {
+        angle = b.angle + 35 * (1 - k)
+        height = 0.6 + 0.9 * Math.sin(Math.PI * Math.min(1, k * 1.2))
+      }
     }
     const a = (angle * Math.PI) / 180
     m.position.set(Math.sin(a) * distance, height, Math.cos(a) * distance)
@@ -91,6 +102,67 @@ function PreviewBall({
       <meshStandardMaterial color="#d9f99d" roughness={0.6} />
     </mesh>
   )
+}
+
+/** The renderer, scene and camera, for checks that draw a frame on demand. */
+interface Three {
+  gl: WebGLRenderer
+  scene: Scene
+  camera: Camera
+}
+function Grab({ to }: { to: { current: Three | null } }) {
+  const { gl, scene, camera } = useThree()
+  useEffect(() => {
+    to.current = { gl, scene, camera }
+    return () => {
+      to.current = null
+    }
+  }, [gl, scene, camera, to])
+  return null
+}
+
+/**
+ * Draws the frame twice, with and without the D3 trail, and compares the pixels: over
+ * the ball's disc (must be the same) and in a ring round it (where the trail shows).
+ * Only the square round the ball is read back, so a check costs little.
+ */
+function trailMaskCheck(three: Three | null) {
+  const info = ballTrails.get('viewer')
+  const trail = three?.scene.getObjectByName('ball-trail')
+  if (!three || !info || !trail || !info.visible) return null
+  const { gl, scene, camera } = three
+  const m = { ...info.mask }
+  const ctx = gl.getContext()
+  const x0 = Math.max(0, Math.floor(m.x - m.r * 3))
+  const y0 = Math.max(0, Math.floor(m.y - m.r * 3))
+  const w = Math.min(ctx.drawingBufferWidth, Math.ceil(m.x + m.r * 3)) - x0
+  const h = Math.min(ctx.drawingBufferHeight, Math.ceil(m.y + m.r * 3)) - y0
+  if (w <= 0 || h <= 0) return null
+  const read = () => {
+    gl.render(scene, camera)
+    const px = new Uint8Array(w * h * 4)
+    ctx.readPixels(x0, y0, w, h, ctx.RGBA, ctx.UNSIGNED_BYTE, px)
+    return px
+  }
+  const on = read()
+  trail.visible = false
+  const off = read()
+  trail.visible = true
+  let disc = 0
+  let discPixels = 0
+  let ring = 0
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot(x0 + x + 0.5 - m.x, y0 + y + 0.5 - m.y)
+      const o = (y * w + x) * 4
+      let diff = 0
+      for (let c = 0; c < 3; c++) diff = Math.max(diff, Math.abs(on[o + c]! - off[o + c]!))
+      if (d <= m.r) {
+        disc = Math.max(disc, diff)
+        discPixels++
+      } else if (d >= m.r * 1.8) ring = Math.max(ring, diff)
+    }
+  return { disc, discPixels, ring, radius: m.r }
 }
 
 type Anim =
@@ -482,6 +554,11 @@ export function Viewer() {
   const [zoneReduced, setZoneReduced] = useState(false)
   /** D2 ribbons on (off: the D1 field alone, for comparing). */
   const [zoneRibbons, setZoneRibbons] = useState(true)
+  /** D3 energy trail: on its own, or with the D1 field and D2 ribbons. */
+  const [trailOn, setTrailOn] = useState(false)
+  const [trailLength, setTrailLength] = useState(1)
+  const [trailSpeed, setTrailSpeed] = useState(1)
+  const three = useRef<Three | null>(null)
   const [ballPreview, setBallPreview] = useState<BallPreview>(BALL_PREVIEW)
   const ballAt = useRef(ballPreview)
   ballAt.current = ballPreview
@@ -513,6 +590,23 @@ export function Viewer() {
     ballSource.object = previewBall.current
     return ballSource
   }, [ballSource])
+  // The trail's ball: always in play here; tinted by the zone only while the zone preview
+  // is attracting (as in a game, only while the server pulls).
+  const [trailSource] = useState<TrailSource>(() => ({
+    object: null as unknown as Mesh,
+    free: true,
+    rally: true,
+    zone: 0,
+    smashed: false,
+    onFire: false,
+  }))
+  const readTrail = useCallback((): TrailSource | null => {
+    if (!previewBall.current) return null
+    const z = zoneNow.current
+    trailSource.object = previewBall.current
+    trailSource.zone = z.zone === 'attracting' ? pullLevel(12 * z.zoneIntensity) : 0
+    return trailSource
+  }, [trailSource])
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState('')
   const [, tick] = useState(0)
@@ -594,8 +688,14 @@ export function Viewer() {
           zoneReduced?: boolean
           ball?: Partial<BallPreview>
           zoneRibbons?: boolean
+          trail?: boolean
+          trailLength?: number
+          trailSpeed?: number
         }) => {
           if (o.zoneRibbons !== undefined) setZoneRibbons(o.zoneRibbons)
+          if (o.trail !== undefined) setTrailOn(o.trail)
+          if (o.trailLength !== undefined) setTrailLength(o.trailLength)
+          if (o.trailSpeed !== undefined) setTrailSpeed(o.trailSpeed)
           if (o.ball) setBallPreview((b) => ({ ...b, ...o.ball }))
           if (o.zone) setZone(o.zone)
           if (o.zoneIntensity !== undefined) setZoneIntensity(o.zoneIntensity)
@@ -686,6 +786,8 @@ export function Viewer() {
           })
           return [...seen.values()]
         },
+        /** D3: the trail never over the ball (see trailMaskCheck). */
+        trailMask: () => trailMaskCheck(three.current),
         /** Back to playing the chosen animation. */
         unfreeze: () => {
           freeze.on = false
@@ -750,18 +852,31 @@ export function Viewer() {
         </mesh>
         <Orbit view={view} head={loaded?.stats.height || 1.65} headNow={headNow} />
         <Meter onGl={onGl} />
+        <Grab to={three} />
         {zone !== 'off' && (
-          <>
-            <ZoneField
-              id="viewer"
-              read={readZone}
-              ball={zoneRibbons ? readBall : undefined}
-              tier={zoneTierChoice}
-              reducedMotion={zoneReduced}
-              paused={paused}
-            />
-            <PreviewBall at={ballAt} paused={paused} object={previewBall} />
-          </>
+          <ZoneField
+            id="viewer"
+            read={readZone}
+            ball={zoneRibbons ? readBall : undefined}
+            tier={zoneTierChoice}
+            reducedMotion={zoneReduced}
+            paused={paused}
+          />
+        )}
+        {(zone !== 'off' || trailOn) && (
+          <PreviewBall at={ballAt} paused={paused} object={previewBall} />
+        )}
+        {/* After the ball: it reads the ball where it is drawn this frame. */}
+        {trailOn && (
+          <BallTrail
+            id="viewer"
+            read={readTrail}
+            tier={zoneTierChoice}
+            reducedMotion={zoneReduced}
+            length={trailLength}
+            speed={trailSpeed}
+            paused={paused}
+          />
         )}
         {loaded && (
           <Body
@@ -925,6 +1040,49 @@ export function Viewer() {
           >
             ball flying in
           </button>
+          <button
+            className={button(ballPreview.straight)}
+            onClick={() => setBallPreview((b) => ({ ...b, straight: !b.straight }))}
+          >
+            straight flight
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1" data-testid="trail-preview">
+          <span className="col-span-2 font-semibold">
+            Ball trail (D3) <span className="font-normal text-slate-400">· quality as zone</span>
+          </span>
+          <button
+            data-testid="trail-toggle"
+            className={button(trailOn)}
+            onClick={() => setTrailOn((t) => !t)}
+          >
+            {trailOn ? 'trail on' : 'trail off'}
+          </button>
+          <span />
+          <label className="flex items-center gap-1">
+            length {Math.round(trailLength * 100)}%
+            <input
+              data-testid="trail-length"
+              type="range"
+              min={LENGTH_RANGE[0]}
+              max={LENGTH_RANGE[1]}
+              step={0.05}
+              value={trailLength}
+              onChange={(e) => setTrailLength(Number(e.currentTarget.value))}
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            speed {trailSpeed.toFixed(2)}×
+            <input
+              data-testid="trail-speed"
+              type="range"
+              min={SPEED_RANGE[0]}
+              max={SPEED_RANGE[1]}
+              step={0.05}
+              value={trailSpeed}
+              onChange={(e) => setTrailSpeed(Number(e.currentTarget.value))}
+            />
+          </label>
         </div>
         {error && <div className="text-red-300">{error}</div>}
         {s && (

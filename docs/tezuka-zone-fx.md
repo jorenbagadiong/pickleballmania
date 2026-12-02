@@ -1,7 +1,7 @@
 # TEZUKA ZONE visual effects
 
-Phase D1, the zone field and its visual states, and Phase D2, the attraction ribbons.
-Everything here is drawing only:
+Phase D1, the zone field and its visual states; Phase D2, the attraction ribbons; and
+Phase D3, the ball's energy trail. Everything here is drawing only:
 
 - the ability itself (`apps/server/src/simulation/zone.ts`, see [tezuka.md](tezuka.md))
   is unchanged;
@@ -11,8 +11,8 @@ Everything here is drawing only:
 | Stage | What                               | Status    |
 | ----- | ---------------------------------- | --------- |
 | D1    | Zone field and visual-state basis  | Done      |
-| D2    | Ball attraction and energy streams | In review |
-| D3    | Curved ball trails                 | Not yet   |
+| D2    | Ball attraction and energy streams | Done      |
+| D3    | Curved ball trails                 | In review |
 | D4    | Paddle impact and shockwave        | Not yet   |
 | D5    | Cinematic ability introduction     | Not yet   |
 | D6    | Performance, accessibility, polish | Not yet   |
@@ -291,7 +291,7 @@ On the client:
 | The pull for this athlete starts       | Rise in about 0.3 s (rate 9/s), at the pull's strength                                                  |
 | Weaker or stronger pull                | Follow the strength                                                                                     |
 | The pull ends (hit, ball past, let go) | Fade at 10/s and stop drawing below 2% (about 0.4 s); faster than the field's own pull fade (3.5/s)     |
-| The target changes to another athlete  | The old target's ribbons fade as the new target's rise                                                  |
+| The target changes to another athlete  | The old target's ribbons are cut at once (D3); the new target's rise. The two never show together       |
 | Ball bounce                            | Keep following the drawn ball                                                                           |
 | Rally end, ball reset                  | Cut at once when the drawn ball is held or hidden, or jumps further than a real shot could in one frame |
 | Disconnect, departure, other court     | Go with the field (fade, or unmount and free)                                                           |
@@ -299,10 +299,16 @@ On the client:
 
 The last pull direction is kept while fading, so a fading ribbon never swings.
 
+**Since D3, a change of target cuts.** Before D3, the old target's ribbons faded over about
+0.4 s while the new target's rose, so for a moment both athletes looked pulled for.
+Now, as soon as the drawn ball names another athlete (`elsewhere` in `zoneTarget`), the
+old target's ribbons drop to 0 on that frame, and its field's pull glow lets go at 24/s
+instead of 3.5/s. A pull that simply ends, with nobody named, still fades as before.
+
 ### More than one secret athlete
 
-The game allows two: two browsers on the host computer with the key, in one room that
-allows the athlete.
+The game allows two: two players with the key, on any computers, in one room that allows
+the athlete.
 
 - Each has its own field, available as usual.
 - Only the athlete named in `steerTarget` attracts and draws ribbons.
@@ -312,7 +318,8 @@ allows the athlete.
 The browser test checks this from the athlete's own view, the opponent's and a
 spectator's. The bots serve to the two athletes in turn, so the target changes between
 serves. While the drawn ball is pulled for one athlete, the other never shows ribbons or
-attracts.
+attracts. Since D3 there is no grace period for a change of target. Before D3 the test
+excused the old target during its fade.
 
 ### Quality and reduced motion
 
@@ -371,6 +378,177 @@ condition.
 - **Buffers:** the D2 buffers are 82 vertices for the ribbon strip and 32 × 28 bytes of
   mote seeds, under 2 KB. Two more shader programs.
 
+## Ball energy trail (D3)
+
+A thin ribbon behind the moving ball, through where the ball has actually been drawn over
+the last moments: it shows the way the ball has come, how its flight bends, and how fast
+it is going. It is separate from D2: D2 shows the pull and whom it is for; D3 shows the
+ball's actual movement, pull or no pull.
+
+### Where it lives
+
+All in `apps/client/src/ball/trail/`:
+
+| File                | What                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| `ballTrailFx.ts`    | The history, when it is forgotten, length and speed, quality steps, the ball mask maths |
+| `trailResources.ts` | The ribbon's geometry, its shader and material, with `dispose()`                        |
+| `BallTrail.tsx`     | The component: reads the drawn ball once per frame, no React updates                    |
+| `GameBallTrail.tsx` | Mounts it in a game while a secret athlete plays on the court in focus                  |
+
+It is drawn only on the court in focus while a player with the secret look is there.
+Every other game keeps the ball's usual dot trail, unchanged. While D3 draws, that dot
+trail stands aside (`frame.ballTrailFx`), so there are never two trails on one ball. The
+ball itself (mesh, material, size, shadow) is unchanged.
+
+### Driven by the drawn ball only
+
+- **Every frame, the ball as drawn.** After `<Ball/>` has placed the ball for the frame,
+  the trail reads the mesh's world position. With the time and the zone pull at that
+  moment, it goes into a fixed ring of 128 samples (`TrailHistory`). Nothing is predicted,
+  smoothed, or worked out from physics.
+- **Points.** Each frame the ribbon is drawn through 16 to 40 points, evenly spaced in time
+  from the ball back over the trail's reach (0.36 s at 100%). Between two drawn positions
+  a point lies on the straight line between them, so every point is somewhere the ball was
+  drawn. The browser test checks this against an independent frame-by-frame recording of
+  the drawn ball.
+- **Speed.** The reach is a time, not a length: a faster shot leaves a longer trail. It
+  also glows a little brighter, from 6 m/s (none) to 20 m/s (all).
+- **Curvature.** A bending flight bends the trail the same way; a straight one leaves a
+  straight trail. There is no artificial curve.
+- **Real time.** The history keeps real time, so after a stalled frame it still reaches
+  back exactly as far, and runs straight across the gap as the drawn ball did. Only the
+  colour easing is capped per frame.
+
+### When it is forgotten
+
+| Event                                      | What the trail does                                                                          |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| The ball is held for a serve, or hidden    | Forgotten at once                                                                            |
+| The drawn ball jumps (reset, court change) | Forgotten at once; starts again from the new spot                                            |
+| The rally ends                             | Nothing new is added; it fades over 0.15 s where the rally's flight ended, then is forgotten |
+| A new serve                                | Starts from the server's release: nothing of the last point is kept                          |
+| `steerTarget` changes to another athlete   | Nothing: the trail follows the ball, not the target, and does not restart                    |
+| A long frame                               | Not a reset: a jump must be farther than 1.5 m and than 40 m/s over the frame                |
+
+A jump is measured from where the ball was drawn on the previous frame, not from the
+last point kept. During the end-of-rally fade the dead ball flies on; measured from the
+last point kept, that once looked like a reset after 1.5 m and cut the fade short. A unit
+test now covers this.
+
+### How it looks
+
+- **Layers, in one draw call:** a bright core, a soft glow round it (higher steps), and
+  faint energy segments travelling along it (higher steps). It is brightest at the ball
+  and fades to nothing at the tail. It tapers from about the ball's width to a point.
+- **Never narrower than 7 CSS px (3.5 each side),** so it still reads from the gameplay
+  camera, where the ball itself is only 3 to 6 px across. The minimum is in CSS pixels,
+  so it looks the same on a high-density (Retina) display.
+- **Never over the ball.** Each pixel within 1.15 ball radii of the ball's centre on screen
+  is left out, and the trail ramps in up to 1.7 radii. The centre and radius are worked
+  out for the very camera drawing the trail, just before it draws. The ball also hides
+  the part of the trail behind it.
+- **Blended, not added.** Added to the blue court, the ball's lime would turn the zone's
+  cyan. Blended over it, each colour keeps its own hue.
+- **Colours:**
+
+  | Flight                                  | Core and glow                                         |
+  | --------------------------------------- | ----------------------------------------------------- |
+  | Any ordinary flight, curved or not      | The ball's own pale lime (`#fbffe0`, `#d4ec3a`)       |
+  | Where the server's pull was on the ball | The zone's white core and blue-cyan glow              |
+  | Smashed                                 | Orange glow (as the old smash trail)                  |
+  | Ball on fire                            | Yellow to red along the trail (as the old fire trail) |
+
+- **The zone colours are honest.** Each point keeps the pull of the moment the ball was
+  there, so the zone colours cover only the stretch of flight the server actually pulled.
+  They need the drawn ball to carry a pull the server computed for someone
+  (`steerTarget` set and the pull non-zero). An ordinary curve never gets them. The old
+  spin trail's cyan (`SPIN_COLOR`) is not used: it is too close to the zone's.
+
+### Quality and reduced motion
+
+| Step           | Points      | Glow        | Energy segments               | Draw calls |
+| -------------- | ----------- | ----------- | ----------------------------- | ---------- |
+| high           | 40          | yes         | travel                        | 1          |
+| medium         | 28          | yes         | travel                        | 1          |
+| low            | 16          | no          | none                          | 1          |
+| reduced motion | as the step | as the step | stay put relative to the ball | 1          |
+
+The game's own quality steps decide the detail, as for the field. Glow and segments are
+shader variants, so a step change rebuilds the shader once.
+
+### Developer viewer
+
+A **Ball trail (D3)** row, independent of the Zone rows:
+
+- **trail on / off** (off by default, so D1 and D2 preview as before);
+- **length**, 10 to 100% of 0.36 s;
+- **speed**, 0.5 to 2×: how fast the energy segments travel;
+- **straight flight** (with **ball flying in**): a straight line in at a steady height,
+  to compare with the bending flight.
+
+Everything applies on the next frame. The trail shares the zone's quality steps, reduced
+motion and pause. It takes the zone's colours only while the Zone preview is
+**attracting**, as in a game only while the server pulls. D1, D2 and D3 can be shown
+alone or together. Scriptable through `__VIEWER__.set({ trail, trailLength, trailSpeed,
+ball: { straight } })`. `__VIEWER__.trailMask()` draws a frame with and without the trail
+and compares the pixels on the ball's disc and round it.
+
+### Performance
+
+**Conditions.**
+
+- **Build and machine:** the production build, in Chrome, on this machine. The load
+  average was 3 to 7 (other work was running).
+- **Viewer:** wide view, ball flying in, 1280 × 720.
+- **Conditions compared:** the ball alone, D3 alone, D1 + D2 (attracting, ribbons on),
+  and D1 + D2 + D3.
+- **Rounds:** each condition at each quality step and with reduced motion, in three
+  interleaved rounds of 5 s.
+- **CPU:** the main thread's time drawing the frame (`gl.render`).
+- **GPU:** `EXT_disjoint_timer_query_webgl2` round each frame; it was available and
+  steady this time, at about 1.8 to 2.0 ms.
+
+Changes are per round (round 1, round 2, round 3), in ms:
+
+| Step           | Draw calls (ball → D3; D1+D2 → all) | CPU, D3 alone       | CPU, D3 on D1+D2    | GPU, D3 alone       | GPU, D3 on D1+D2    |
+| -------------- | ----------------------------------- | ------------------- | ------------------- | ------------------- | ------------------- |
+| high           | 17 → 18; 21 → 22                    | −0.14, +0.01, +0.01 | −0.02, +0.03, +0.01 | +0.10, +0.03, −0.03 | +0.10, +0.03, +0.09 |
+| medium         | 17 → 18; 21 → 22                    | 0.00, +0.04, +0.01  | +0.03, +0.05, −0.01 | 0.00, −0.02, −0.02  | 0.00, +0.07, +0.07  |
+| low            | 17 → 18; 19 → 20                    | +0.01, +0.02, 0.00  | +0.02, +0.03, +0.04 | +0.03, +0.03, −0.01 | +0.02, −0.02, +0.05 |
+| reduced motion | 17 → 18; 19 → 20                    | +0.06, −0.01, +0.03 | +0.04, +0.01, +0.02 | −0.02, −0.07, +0.11 | −0.01, +0.02, +0.04 |
+
+- **Draw calls:** exactly +1 at every step, alone or with D1 and D2. In a game, while
+  D3 draws, the ball's dot trail (10 to 21 small sphere meshes, one draw each) stands
+  aside. So the ball's trail goes from up to 21 draws to 1.
+- **CPU:** every change is within ±0.14 ms. The same condition varies by up to 0.29 ms
+  between rounds (0.52 to 0.82 ms for the ball alone), so no cost is resolved. The
+  trail's own per-frame JavaScript was timed directly in Node: 6.4 µs at the highest step
+  (40 points), 4.4 µs medium, 2.7 µs low. That covers the history, resampling, writing
+  the buffers and the speed estimate. Each frame also sends about 2 KB of vertex data to
+  the GPU.
+- **GPU:** every change is within ±0.11 ms, the same size as the round-to-round spread.
+  No cost is resolved. The ribbon is at most 78 triangles; its fragments are few and
+  cheap.
+- **Memory:**
+  - **Buffers:** made once at the highest detail: 80 vertices with 9 floats each, and
+    234 indices. Under 4 KB.
+  - **Viewer:** turning the trail on and off five times left geometries at 15 each time,
+    with mount and disposal counts equal.
+  - **Game:** five training sessions in one page left 0 geometries and 0 textures after
+    each, shader programs at 19 to 20, and mounts equal to disposals.
+- **Fast shots:** training feeds measured up to about 14 m/s along the trail. At the
+  gameplay camera the trail stays readable, a tapering line several pixels wide (see the
+  screenshots in the evidence). Smashes are faster; they were not measured here.
+
+### Debug hook
+
+- `__PB__.ballTrail()` gives each trail's state: visible, points, reach, length, speed,
+  segment phase, level, most zone pull, draws, resets and why, the drawn points, and the
+  ball mask. It also gives mount and disposal counts.
+- `__PB__.ballPath()` starts recording where the ball is drawn on every animation frame
+  (`[t, x, y, z, inPlay, rally]`, bounded). This is independent of the trail.
+
 ## Tests
 
 - **`apps/client/test/zoneFx.test.ts`** (18 tests):
@@ -390,6 +568,134 @@ condition.
     Attraction is only ever seen in a rally, and leaving frees the resources;
   - **quality and reduced motion:** the draw calls and motes at each step;
   - **doubles:** the partner's view.
+
+## D3 tests
+
+- **`apps/client/test/ballTrail.test.ts`** (27 tests):
+  - **The drawn path:** the trail starts exactly at the drawn ball; every point lies on
+    the path the ball was drawn along; memory is bounded; it is the same at 30, 60 and
+    144 fps.
+  - **Shape:** a straight flight leaves a straight trail (within 0.01 mm); a bending one
+    bends the same way, either way round.
+  - **Controls:** length from 10% to 100%, in seconds and in metres; speed from 0.5× to
+    2×; bad values clamped.
+  - **Forgetting:** held, hidden, jump (and a long frame that is not one), the rally end
+    at 30, 60 and 144 fps, and the next serve.
+  - **Honest zone colours:** none without a named pull; per point only where the pull
+    was.
+  - **The ball mask:** its maths, and the ball's screen radius against three.js's own
+    projection.
+  - **Quality and reduced motion.**
+  - **GPU resources:** fixed buffers, rebuilds only on a variant change, uniforms written
+    in place, and disposal.
+- **`apps/client/test/zoneFx.test.ts`** (+2 tests, 1 strengthened): a change of target
+  cuts the old target's ribbons on the very first frame. A pull that ends with nobody
+  named still fades. `elsewhere` is set only in play, in a rally, for someone else.
+- **`e2e/ballTrail.spec.ts`** (5 tests, no private model needed):
+  - **In a game (training):**
+    - while the rally is on, the trail starts exactly at the drawn ball (within 1 mm);
+    - every point is within 1 cm of the ball's drawn path in the current flight, as
+      recorded frame by frame by the debug hook, independently;
+    - it is gone within 0.25 s of the rally's end, measured from the first frame drawn
+      after the rally, as recorded frame by frame. A frame stall at the moment the
+      rally ends therefore doesn't count against it;
+    - zone colours appear only after a named pull;
+    - leaving the game frees everything.
+  - **Quality steps and reduced motion in a game:** the point count at each step, one
+    draw, and segments that stay put with reduced motion.
+  - **Viewer controls:** on and off from the button, length and speed from the sliders
+    (on the next frame; 2× is twice 1×), a bending flight curved and a straight one
+    straight.
+  - **Never over the ball:** four views, the ball flying toward, away from and across
+    the camera. More than 20 checks, each drawing the frame with and without the trail:
+    not one pixel of the ball's disc changes, while the trail shows right round it.
+  - **D1, D2 and D3 alone and together:** turning one on or off leaves the others
+    exactly as they were. The trail takes the zone's colours only while attracting.
+- **`e2e/zoneAttraction.spec.ts`** (strengthened): with two secret athletes, no grace
+  period at a change of target.
+
+**Mutation checks.** Each important behaviour was broken on purpose, one at a time, and
+the tests run. All 21 were caught; the logs are kept as evidence.
+
+- **13 caught by unit tests:**
+  - the head off the ball;
+  - no reset on held or hidden;
+  - no reset on a jump;
+  - recording past the rally end;
+  - the jump measured from the last kept point;
+  - length ignored;
+  - speed ignored;
+  - points off the drawn path;
+  - zone colours without a named pull;
+  - a mask smaller than the ball;
+  - the D2 handoff fading instead of cutting;
+  - `elsewhere` never set;
+  - reduced motion still flowing.
+- **8 caught by browser tests:**
+  - **no mask in the shader:** 203 levels of change on the ball's disc;
+  - **the head 5 cm off:** "head off the ball";
+  - **a held ball counted as in play:** a point 7.7 cm off the flight;
+  - **the rally end ignored:** "trail long after the rally", 0.28 s;
+  - **the length or speed slider not wired up** (two checks);
+  - **the trail tinted whatever the zone's state;**
+  - **reduced motion ignored.**
+
+## Browser test record (D3)
+
+| Run                 | Result                                           | The failure                                                                                                                             |
+| ------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Main folder         | 45 passed                                        |                                                                                                                                         |
+| Clean copy, first   | 40 passed, 2 failed, 3 skipped                   | (a) D3 viewer test: disposal read before React had unmounted the trail; (b) the swipe-to-curve serve test                               |
+| D3 tests, after (a) | 5 passed ×2 (main); clean: 4 passed, 1 timed out | The never-over-the-ball test timed out once in the clean copy (a pixel read-back stalled)                                               |
+| Main folder, final  | 45 passed                                        | `dist` unchanged by `yarn check` and the suite                                                                                          |
+| Clean copy, final   | 41 passed, 1 failed, 3 skipped                   | (c) TEZUKA ZONE physics, side 1: the ball came no closer than 3.2 m (limit 1.4 m), with 34 samples where every earlier run had about 62 |
+
+The 3 skipped tests need the private model, which a clean copy doesn't have.
+
+- **(a) Fixed, confirmed cause.** The test asked React to unmount the trail and read the
+  state in the same moment. It now waits for the unmount. The disposal assertion is
+  unchanged.
+- **(b) Not changed, existing intermittent failure.** "Swiping the mouse while serving
+  curves the ball": Alice's own input saw no swipe (`mouseSpeed: 0`). It also failed 1 in
+  3 in the main folder, and 1 in 6 on the committed pre-D3 code, with the same symptom,
+  so D3 did not cause it. No secret athlete plays in it, so no D3 code runs. The cause is
+  not confirmed. Hypothesis: on a loaded machine, too few real-time mouse moves land in
+  the input's speed window before Space is pressed.
+- **The timeout, made cheaper, not confirmed.** It did not happen in 6 reruns (3 in each
+  folder). The check now reads back only the square round the ball, not the whole frame
+  twice. Its assertions are unchanged, and it still caught the missing-mask mutation
+  (203 levels of change on the ball).
+- **(c) Found and fixed (in the pre-commit audit): a test timing defect, not physics,
+  not D3.**
+  - **Reproduction:** 20 runs with D3 passed 20; 20 runs on the pre-D3 code passed 18.
+    Both failures had the clean-copy signature: Bob's first serve, about 35 samples,
+    closest approach 3.1 to 3.4 m, then Tezuka serving.
+  - **Diagnosis:** an instrumented copy (outside the repo) recorded Bob's aim, the camera
+    and the rally's end message. The test aimed at the sideline (x = 3.6 m) while the
+    camera was still easing into place at the start of the match. It moved 0.3 to
+    0.7 m sideways before the serve, so the aim the game used drifted to 3.78 to
+    4.00 m. In 4 of 15 runs the serve was called "Serve in the wrong box — Side out",
+    so the ball never travelled to Tezuka, yet the test judged that rally as a shot to
+    him. Every failure matched a "wrong box" call.
+  - **Why side 1 only:** it is the only test where Bob serves the match's first point.
+  - **Fix:** `aimAt` in `e2e/tezukaZone.spec.ts` now waits for the camera to stop
+    moving before pointing the mouse. The assertions are unchanged, and nothing changed
+    on the server. Afterwards, 20 of 20 passed under heavy load (load average 8 to 10),
+    every first serve coming within 0.81 m of Tezuka.
+
+**Rally-end timing (audit).** The check now measures from the first frame drawn after
+the rally, as the debug hook records frame by frame. Before, it measured from when a
+sample first saw the store's phase change, so a frame stall at that moment counted
+against the trail.
+
+- **A working trail:** in three runs it was seen fading for at most 0.134 s, inside its
+  designed 0.15 s fade.
+- **With the rally end ignored (mutation):** 79 violations, from 0.265 s up to 1.22 s;
+  it lingered until the next serve. The 0.28 s once reported was simply the first sample
+  past the 0.25 s limit, not a narrow margin.
+
+Logs and test artefacts for every failure are kept in
+`private-assets/tezuka/evidence/d3/` (gitignored).
 
 ## Browser test record (D1)
 
@@ -421,3 +727,40 @@ condition.
 - **No soft lighting on the athlete:** the blue light is painted on the ground, not cast
   by a real light. A real light would change every lit material's shader and cost more.
   D6 can revisit this.
+- **D3 at rally end:** the trail stops where the rally's flight ended and fades there for
+  0.15 s while the dead ball flies on. This is deliberate (it shows the rally's flight,
+  not what follows), but for that moment the trail is not attached to the ball.
+- **D3 on smashes:** not measured at full smash speed. Training feeds reached about
+  14 m/s. A faster shot only makes the trail longer (it is a time), so it should read
+  at least as well.
+- **D3's zone colours** follow the pull on the ball as drawn. The client's prediction can
+  zero the pull for a moment at a bounce, so a few centimetres of trail there may show
+  the ball's own colours.
+
+- **D2's two-athlete browser test is intermittent on a heavily loaded machine** (load
+  average 7 to 11).
+  - **What fails:** the ribbons outlasting its 0.45 s allowance after a pull ends ("ribbons
+    with no pull for this athlete"), and once, the spectator not seeing a dropped bot as
+    disconnected within 10 s.
+  - **Not caused by D3:** 2 of 5 runs failed with D3 and 2 of 5 on the pre-D3 code. It
+    passed in each full suite and in 8 instrumented runs (0 failures to measure).
+  - **Cause unconfirmed.** Hypothesis: the zone field caps each frame's step at 0.1 s
+    when fading, so after a stalled frame the ribbons fade slower than real time. That is
+    the flaw D3's trail clock was fixed for. Left unchanged, and recorded.
+
+## Builds that can't replace the host's pages (D3)
+
+`yarn host` serves `apps/client/dist`. Rebuilding that folder empties it first, so a page
+already open in a friend's browser loses the files it loads later (the viewer, the VRM
+loader) until it is reloaded.
+
+| What                                         | Builds into  | Touches `dist`?                          |
+| -------------------------------------------- | ------------ | ---------------------------------------- |
+| `yarn host` (`yarn build` then `yarn serve`) | `dist`       | Yes, by design: it is the host           |
+| `yarn build`                                 | `dist`       | Yes, as asked                            |
+| `yarn check` (since D3: `yarn build:check`)  | `dist-check` | No (checked: identical before and after) |
+| Browser tests (`yarn test:e2e`)              | `dist-e2e`   | No (since D1)                            |
+| Unit tests, type checks, lint                | nothing      | No                                       |
+
+So only a deliberate `yarn build`, or restarting `yarn host`, changes what the host
+serves. `dist-check` and `dist-e2e` are gitignored and ignored by ESLint.

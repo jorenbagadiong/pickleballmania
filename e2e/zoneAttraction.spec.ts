@@ -400,14 +400,11 @@ test('doubles, two secret athletes: only the one pulled for shows ribbons, in ev
       ).toBeGreaterThanOrEqual(1)
     }
     // While the drawn ball is pulled for one athlete, the other shows no ribbons and does
-    // not attract, unless it was itself the target within the fade (a change of target).
+    // not attract, even right after it was the target itself (D3: a change of target cuts
+    // the old ribbons at once, so two athletes never look pulled for together).
     samples.forEach((s, j) => {
       if (!ids.includes(s.drawnTarget)) return
       const other = ids.find((id) => id !== s.drawnTarget)!
-      const wasOther = samples.some(
-        (r) => r.at <= s.at && r.at >= s.at - FADE && r.drawnTarget === other,
-      )
-      if (wasOther) return
       expect(s.fields[other]?.ribbons ?? 0, `${who} sample ${j}: both lit`).toBe(0)
       expect(s.fields[other]?.state, `${who} sample ${j}: other attracting`).not.toBe('attracting')
     })

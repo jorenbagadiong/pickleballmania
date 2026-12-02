@@ -63,7 +63,7 @@ that fade away, ignore the mouse and keyboard, and can be turned off (**Hide cha
 | `yarn format`    | Prettier (`semi: false`)                                                         |
 | `yarn test`      | Vitest unit + integration tests (includes a real WebSocket multiplayer test)     |
 | `yarn test:e2e`  | Playwright: two real browsers play a match (uses installed Google Chrome)        |
-| `yarn check`     | typecheck + lint + format check + tests + build                                  |
+| `yarn check`     | typecheck + lint + format check + tests + build (into `dist-check`, not `dist`)  |
 
 `GAME_HOST=<ip> yarn host` restricts both servers to one interface (e.g. your
 Tailscale IP). All settings: [LOCAL_MULTIPLAYER.md §7](LOCAL_MULTIPLAYER.md#7-configuring-the-game-server-url--ports)
