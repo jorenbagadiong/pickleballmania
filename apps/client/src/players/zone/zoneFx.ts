@@ -1,8 +1,8 @@
 /**
- * TEZUKA ZONE, as drawn (Phases D1 and D2): which presentation state the field under the
- * secret athlete is in, how strongly it and the attraction ribbons show, and how much
- * detail they get. Purely visual: it reads replicated state and never changes the ability
- * (apps/server/src/simulation/zone.ts).
+ * TEZUKA ZONE, as drawn (Phases D1 and D2; D3's trail shares the pull scale): which
+ * presentation state the field under the secret athlete is in, how strongly it and the
+ * attraction ribbons show, and how much detail they get. Purely visual: it reads
+ * replicated state and never changes the ability (apps/server/src/simulation/zone.ts).
  */
 import { type Phase, SECRET_LOOK } from '@pickleball/shared'
 
@@ -40,6 +40,11 @@ export interface ZoneTarget {
   /** Direction of the replicated pull on the ground (unit; 0, 0 when there is none). */
   dirX: number
   dirZ: number
+  /**
+   * The server's pull is on, for another athlete. This one lets go of its attraction at
+   * once rather than fading, so two athletes never look pulled for at the same time.
+   */
+  elsewhere?: boolean
 }
 
 /** A pull this strong (m/s²) shows at full strength; weaker ones show partly. */
@@ -49,25 +54,35 @@ const MIN_PULL = 0.005
 
 const INACTIVE: ZoneTarget = { state: 'inactive', pull: 0, dirX: 0, dirZ: 0 }
 const AVAILABLE: ZoneTarget = { state: 'available', pull: 0, dirX: 0, dirZ: 0 }
+const PULLED_ELSEWHERE: ZoneTarget = { ...AVAILABLE, elsewhere: true }
+
+/** 0..1: how strongly a replicated pull of `pull` m/s² shows (0: no pull at all). */
+export function pullLevel(pull: number): number {
+  return pull > MIN_PULL ? 0.55 + 0.45 * Math.min(1, pull / FULL_PULL) : 0
+}
 
 /**
  * The presentation state. The ability is the server's: a look of `x1` exists only for a
  * player the server granted the athlete to, in a room that allows it, so the nickname
  * never matters here. Attraction shows only on the player the server's pull is for
  * (`steerTarget`), during a rally, while the drawn ball carries that pull: with two
- * secret athletes on a team, only the one actually pulled for lights up.
+ * secret athletes on a team, only the one actually pulled for lights up. When the server
+ * names someone else, this one is `elsewhere` (its attraction ends at once).
  */
 export function zoneTarget(i: ZoneInput): ZoneTarget {
   if (i.look !== SECRET_LOOK || !i.focused || !i.connected) return INACTIVE
   const b = i.ball
-  const pull = b && b.visible && !b.held ? Math.hypot(b.steerX, b.steerZ) : 0
-  if (i.phase === 'rally' && b && b.steerTarget === i.id && pull > MIN_PULL)
+  const inPlay = !!b && b.visible && !b.held && i.phase === 'rally'
+  const pull = inPlay ? Math.hypot(b.steerX, b.steerZ) : 0
+  if (inPlay && b.steerTarget === i.id && pull > MIN_PULL)
     return {
       state: 'attracting',
-      pull: 0.55 + 0.45 * Math.min(1, pull / FULL_PULL),
+      pull: pullLevel(pull),
       dirX: b.steerX / pull,
       dirZ: b.steerZ / pull,
     }
+  // The name is the signal (the client's prediction may zero the pull at a bounce).
+  if (inPlay && b.steerTarget !== '' && b.steerTarget !== i.id) return PULLED_ELSEWHERE
   return AVAILABLE
 }
 
@@ -93,6 +108,8 @@ export const RATES = {
   pullOut: 3.5,
   ribbonIn: 9,
   ribbonOut: 10,
+  /** The pull moved to another athlete: this field's glow lets go this fast. */
+  pullHandoff: 24,
 }
 
 /**
@@ -113,17 +130,21 @@ export function zoneLevels(): ZoneLevels {
 
 /**
  * One frame of easing toward the target, in place. `cut` drops the ribbons at once: the
- * ball was reset or jumped (a teleport), so there is nothing to draw them to.
+ * ball was reset or jumped (a teleport), so there is nothing to draw them to. So does a
+ * pull for another athlete (`target.elsewhere`), whose own ribbons are rising: the two
+ * never show together. This field's glow then lets go quickly too.
  */
 export function stepZone(l: ZoneLevels, target: ZoneTarget, dt: number, cut = false): ZoneLevels {
   const on = target.state === 'inactive' ? 0 : 1
   l.presence = approach(l.presence, on, on ? RATES.presenceIn : RATES.presenceOut, dt)
   const pull = target.state === 'inactive' ? 0 : target.pull
-  l.pull = approach(l.pull, pull, pull > l.pull ? RATES.pullIn : RATES.pullOut, dt)
+  const out = target.elsewhere ? RATES.pullHandoff : RATES.pullOut
+  l.pull = approach(l.pull, pull, pull > l.pull ? RATES.pullIn : out, dt)
   const ribbon = target.state === 'attracting' ? target.pull : 0
-  l.ribbon = cut
-    ? 0
-    : approach(l.ribbon, ribbon, ribbon > l.ribbon ? RATES.ribbonIn : RATES.ribbonOut, dt)
+  l.ribbon =
+    cut || target.elsewhere
+      ? 0
+      : approach(l.ribbon, ribbon, ribbon > l.ribbon ? RATES.ribbonIn : RATES.ribbonOut, dt)
   if (target.state === 'attracting') {
     l.dirX = target.dirX
     l.dirZ = target.dirZ

@@ -1,6 +1,7 @@
 import { Canvas } from '@react-three/fiber'
 import { NeutralToneMapping } from 'three'
 import { Ball } from '../ball/Ball'
+import { GameBallTrail } from '../ball/trail/GameBallTrail'
 import { Effects } from '../ball/Effects'
 import { CameraRig } from '../camera/CameraRig'
 import { Court } from '../court/Court'
@@ -49,6 +50,8 @@ export function GameScene() {
       <OtherCourts />
       <Players />
       <Ball />
+      {/* After the ball: it reads the ball where it is drawn this frame. */}
+      <GameBallTrail />
       <Effects />
       <Atmosphere />
       <AimReticle />

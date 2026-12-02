@@ -13,6 +13,7 @@ import {
   startBallLog,
 } from '../net/session'
 import { FACE_CENTER } from '../players/athlete/grip'
+import { ballTrails, trailCounts } from '../ball/trail/ballTrailFx'
 import { zoneFields, zoneFxCounts } from '../players/zone/zoneFx'
 import { useUi } from '../state/store'
 
@@ -164,6 +165,33 @@ export function installDebugHook(): void {
           : null
         return { fields, ...zoneFxCounts, drawn, at: frame.now }
       },
+      /**
+       * The ball's energy trail (Phase D3) as drawn: each one's state, and its points
+       * (world m, newest first) copied out of the live buffer.
+       */
+      ballTrail: () => {
+        const trails = [...ballTrails.values()].map((t) => ({
+          ...t,
+          mask: { ...t.mask },
+          positions: Array.from(t.positions.subarray(0, t.points * 3)),
+        }))
+        const b = frame.ballMesh?.getWorldPosition(new Vector3())
+        return {
+          trails,
+          ...trailCounts,
+          ball: b ? { x: b.x, y: b.y, z: b.z, visible: frame.ballMesh!.visible } : null,
+          /** The ball's usual dot trail stands aside for D3 (only in a secret athlete's game). */
+          dotTrailAside: frame.ballTrailFx,
+          at: frame.now,
+        }
+      },
+      /**
+       * From the first call on: where the ball was drawn on every frame it was drawn
+       * (`[t, x, y, z, inPlay, rally]`, world m, by frame time), recorded as it is drawn,
+       * independently of any effect. `inPlay` is 0 while it is held for a serve; `rally`
+       * is 1 while the phase is a rally.
+       */
+      ballPath: () => startBallPath(),
       /** Renderer counters for the last frame. */
       render: () => {
         const info = frame.gl?.info
@@ -198,6 +226,37 @@ export function installDebugHook(): void {
       },
     },
   })
+}
+
+/** The drawn ball, frame by frame (bounded): `[t, x, y, z, inPlay, rally]`. */
+const ballPath: number[][] = []
+const BALL_PATH_LIMIT = 4000
+let ballPathOn = false
+
+/**
+ * Records on every animation frame, whether or not the ball is in view (a hook on its
+ * drawing would miss the frames where it is out of view): its position and the frame's
+ * time, read together, once per frame drawn.
+ */
+function startBallPath(): number[][] {
+  if (!ballPathOn) {
+    ballPathOn = true
+    const at = new Vector3()
+    const tick = () => {
+      const mesh = frame.ballMesh
+      const last = ballPath[ballPath.length - 1]
+      if (mesh && (!last || last[0] !== frame.now)) {
+        mesh.getWorldPosition(at)
+        const b = frame.world?.ball
+        const rally = useUi.getState().phase === 'rally' ? 1 : 0
+        ballPath.push([frame.now, at.x, at.y, at.z, b && b.visible && !b.held ? 1 : 0, rally])
+        if (ballPath.length > BALL_PATH_LIMIT) ballPath.splice(0, ballPath.length - BALL_PATH_LIMIT)
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  }
+  return ballPath.map((e) => [...e])
 }
 
 interface HitRecord {

@@ -115,8 +115,30 @@ async function bobReturns(page: Page, bobId: string): Promise<void> {
   }, bobId)
 }
 
-/** Points Bob's mouse at a spot on the court (his aim). */
+/**
+ * Points Bob's mouse at a spot on the court (his aim). The mouse stays on a screen point,
+ * so the camera must have stopped moving first: at the start of a match it is still
+ * easing into place, and the same screen point would drift to another spot on the court
+ * (out past the sideline, for an aim near it).
+ */
 async function aimAt(page: Page, x: number, z: number): Promise<void> {
+  const camera = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as { __PB__: { camera(): { x: number; y: number; z: number } | null } }
+      ).__PB__.camera(),
+    )
+  await expect
+    .poll(
+      async () => {
+        const a = await camera()
+        await page.waitForTimeout(100)
+        const b = await camera()
+        return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : 1
+      },
+      { timeout: 10_000, message: 'the camera never settled' },
+    )
+    .toBeLessThan(0.005)
   const p = await page.evaluate(
     ([x, z]) => (window as unknown as { __PB__: PB }).__PB__.project(x!, z!),
     [x, z],

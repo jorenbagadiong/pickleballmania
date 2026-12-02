@@ -237,21 +237,58 @@ describe('D2: how the attraction ribbons ease', () => {
     expect(at(s, 2.5).presence).toBeLessThan(VISIBLE_PRESENCE)
   })
 
-  it('the target changes: the old target lets go as the new one takes over', () => {
+  it('the target changes: the old target lets go at once, never lit with the new one (D3)', () => {
     // A full-strength pull (12 m/s² or more shows at 1).
     const forA = ball(12, 0, 'a')
     const forB = ball(12, 0, 'b')
     const a = zoneLevels()
     const b = zoneLevels()
-    const step = (bl: typeof forA) => {
-      stepZone(a, zoneTarget(input({ id: 'a', ball: bl })), 1 / 60)
-      stepZone(b, zoneTarget(input({ id: 'b', ball: bl })), 1 / 60)
+    const step = (bl: typeof forA, dt = 1 / 60) => {
+      stepZone(a, zoneTarget(input({ id: 'a', ball: bl })), dt)
+      stepZone(b, zoneTarget(input({ id: 'b', ball: bl })), dt)
     }
     for (let i = 0; i < 60; i++) step(forA)
     expect([a.ribbon > 0.9, b.ribbon]).toEqual([true, 0])
+    const glow = a.pull
+    // The very first frame the server names B: A's ribbons are gone while B's rise.
+    step(forB)
+    expect(a.ribbon).toBe(0)
+    expect(b.ribbon).toBeGreaterThan(0)
+    // A's field glow lets go much faster than after an ordinary pull (at any frame rate).
+    for (let i = 0; i < 6; i++) step(forB)
+    expect(a.pull).toBeLessThan(glow * 0.1)
+    expect(a.ribbon).toBe(0)
     for (let i = 0; i < 24; i++) step(forB)
-    expect(a.ribbon).toBeLessThan(0.05)
     expect(b.ribbon).toBeGreaterThan(0.9)
+    // And back: B lets go at once too.
+    step(forA)
+    expect(b.ribbon).toBe(0)
+  })
+
+  it('the pull ending (nobody named) still fades as before: only a handoff cuts', () => {
+    const a = zoneLevels()
+    for (let i = 0; i < 60; i++)
+      stepZone(a, zoneTarget(input({ id: 'a', ball: ball(12, 0, 'a') })), 1 / 60)
+    const none = zoneTarget(input({ id: 'a', ball: ball(0, 0, '') }))
+    expect(none.elsewhere ?? false).toBe(false)
+    stepZone(a, none, 1 / 60)
+    expect(a.ribbon).toBeGreaterThan(0.5)
+  })
+
+  it('elsewhere only while the drawn ball is in play in a rally, for someone else', () => {
+    const forB = ball(12, 0, 'b')
+    expect(zoneTarget(input({ id: 'a', ball: forB })).elsewhere).toBe(true)
+    expect(zoneTarget(input({ id: 'b', ball: forB })).elsewhere ?? false).toBe(false)
+    expect(zoneTarget(input({ id: 'a', ball: forB, phase: 'pointOver' })).elsewhere ?? false).toBe(
+      false,
+    )
+    expect(zoneTarget(input({ id: 'a', ball: { ...forB, held: true } })).elsewhere ?? false).toBe(
+      false,
+    )
+    // The client's prediction may zero the pull at a bounce: the name still counts.
+    expect(zoneTarget(input({ id: 'a', ball: ball(0, 0, 'b') })).elsewhere).toBe(true)
+    // A player without the ability is never anything but inactive.
+    expect(zoneTarget(input({ id: 'a', look: 'm2', ball: forB })).state).toBe('inactive')
   })
 
   it('the same at 30, 60 and 144 frames a second', () => {

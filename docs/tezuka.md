@@ -14,8 +14,9 @@ deliberately overpowered and never available in tournaments.
 | Done    | A VRM body of its own ([tezuka-vrm-prototype.md](tezuka-vrm-prototype.md))                                                 |
 | Done    | The model, `x1.vrm`, built automatically from a CC0 VRoid sample ([tools/characters/x1](../tools/characters/x1/README.md)) |
 | Done    | The zone field and its visual states (Phase D1, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                    |
-| Done    | The attraction ribbons (Phase D2, in review, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                       |
-| Not yet | The other zone effects (Phases D3 to D6)                                                                                   |
+| Done    | The attraction ribbons (Phase D2, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                                  |
+| Done    | The ball's energy trail (Phase D3, in review, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                      |
+| Not yet | The other zone effects (Phases D4 to D6)                                                                                   |
 
 **Model fallback:** `x1` has no model yet, so it is drawn with the public athlete `m1`
 (`SECRET_LOOK_FALLBACK` in `apps/client/src/players/athlete/assets.ts`). While it is on
