@@ -7,6 +7,7 @@ import {
   focusedCourt,
   latestState,
   latestZoneDebug,
+  nowSeconds,
   onFx,
   pendingFx,
   prediction,
@@ -14,6 +15,8 @@ import {
 } from '../net/session'
 import { FACE_CENTER } from '../players/athlete/grip'
 import { impactCounts, paddleImpacts } from '../ball/impact/impactFx'
+import { gameZoneTitle, titleLoopRunning } from '../ui/zoneTitle/gameZoneTitle'
+import { titlePlacements } from '../ui/zoneTitle/ZoneTitle'
 import { ballTrails, trailCounts } from '../ball/trail/ballTrailFx'
 import { zoneFields, zoneFxCounts } from '../players/zone/zoneFx'
 import { useUi } from '../state/store'
@@ -213,6 +216,125 @@ export function installDebugHook(): void {
        * is 1 while the phase is a rally.
        */
       ballPath: () => startBallPath(),
+      /**
+       * The TEZUKA ZONE title (Phase D5): the page's title state (what shows and waits,
+       * every event it was given and what became of it, announcements), whether its frame
+       * loop runs, the title as drawn (DOM boxes, CSS px) and what the live region says.
+       */
+      zoneTitle: () => {
+        const t = gameZoneTitle
+        const el = (id: string) => document.querySelector(`[data-testid="${id}"]`)
+        const box = (id: string) => {
+          const r = el(id)?.getBoundingClientRect()
+          return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null
+        }
+        const root = el('zone-title') as HTMLElement | null
+        return {
+          current: t.current ? { ...t.current, ids: [...t.current.ids] } : null,
+          waiting: t.waiting,
+          shown: t.shown,
+          announced: t.announced,
+          skipped: { ...t.skipped },
+          log: t.log.map((r) => ({ ...r, ids: [...r.ids] })),
+          looping: titleLoopRunning(),
+          now: nowSeconds(),
+          dom: root
+            ? {
+                key: root.dataset.key,
+                fit: root.dataset.fit === 'true',
+                size: parseFloat(getComputedStyle(root).fontSize),
+                hud:
+                  document.querySelector('[data-testid="hud-center"]')?.getBoundingClientRect()
+                    .bottom ?? null,
+                state: root.dataset.state,
+                cut: root.dataset.cut,
+                reduced: root.dataset.reduced === 'true',
+                tier: root.dataset.tier,
+                stage: box('zone-title-stage'),
+                band: box('zone-title-band'),
+                text: box('zone-title-text'),
+                line: !!el('zone-title-line'),
+                glint: !!el('zone-title-glint'),
+                sweep: !!el('zone-title-sweep'),
+                glow: root.classList.contains('pb-zt-glow'),
+                pointerEvents: getComputedStyle(root).pointerEvents,
+                ariaHidden: root.getAttribute('aria-hidden'),
+              }
+            : null,
+          announcer: el('zone-title-announcer')?.textContent ?? null,
+          /** Where each recent title was placed, by key, and what from. */
+          placements: Object.fromEntries(titlePlacements),
+        }
+      },
+      /**
+       * Where the ball and every paddle are on screen right now (CSS px, page): the ball's
+       * middle, and each paddle's face and grip. For checking nothing covers them.
+       */
+      sightlines: () => {
+        const cam = frame.camera
+        const canvas = document.querySelector('canvas')
+        if (!cam || !canvas) return null
+        const r = canvas.getBoundingClientRect()
+        const screen = (p: Vector3) => {
+          p.project(cam)
+          return {
+            x: r.left + ((p.x + 1) / 2) * r.width,
+            y: r.top + ((1 - p.y) / 2) * r.height,
+            front: p.z < 1,
+          }
+        }
+        const mesh = frame.ballMesh
+        const ball = mesh && mesh.visible ? screen(mesh.getWorldPosition(new Vector3())) : null
+        const paddles: {
+          id: unknown
+          face: ReturnType<typeof screen>
+          grip: ReturnType<typeof screen>
+        }[] = []
+        frame.scene?.traverse((o) => {
+          if (o.name !== 'paddle') return
+          let shown = true
+          for (let q: Object3D | null = o; q; q = q.parent) if (!q.visible) shown = false
+          if (!shown) return
+          paddles.push({
+            id: o.userData.player,
+            face: screen(o.localToWorld(new Vector3(0, -FACE_CENTER, 0))),
+            grip: screen(o.localToWorld(new Vector3(0, 0, 0))),
+          })
+        })
+        // Each player on the court in focus, head and feet (as replicated).
+        const players: {
+          id: string
+          head: ReturnType<typeof screen>
+          feet: ReturnType<typeof screen>
+        }[] = []
+        focusedCourt()?.players?.forEach((p, id) => {
+          const x = fromWire((p as unknown as PlayerView).x, WIRE.position)
+          const z = fromWire((p as unknown as PlayerView).z, WIRE.position)
+          players.push({
+            id,
+            head: screen(new Vector3(x, 1.8, z)),
+            feet: screen(new Vector3(x, 0, z)),
+          })
+        })
+        // Each name tag (NameTag: a sprite always LABEL_PX = 20 CSS px tall, drawn over
+        // everything): its box on screen.
+        const tags: { top: number; bottom: number; left: number; right: number }[] = []
+        frame.scene?.traverse((o) => {
+          if (o.type !== 'Sprite' || o.renderOrder !== 10) return
+          for (let q: Object3D | null = o; q; q = q.parent) if (!q.visible) return
+          const c = screen(o.getWorldPosition(new Vector3()))
+          if (!c.front) return
+          const half = (20 * o.scale.x) / o.scale.y / 2
+          tags.push({ top: c.y - 10, bottom: c.y + 10, left: c.x - half, right: c.x + half })
+        })
+        return {
+          ball,
+          paddles,
+          players,
+          tags,
+          view: { w: window.innerWidth, h: window.innerHeight },
+        }
+      },
       /** Renderer counters for the last frame. */
       render: () => {
         const info = frame.gl?.info

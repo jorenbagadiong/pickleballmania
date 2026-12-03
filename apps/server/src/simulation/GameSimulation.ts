@@ -961,6 +961,22 @@ export class GameSimulation {
     // Doubles: the team that starts the game only gets one server ("0–0–2").
     this.serverNumber = this.teamSize === 2 ? 2 : 1
     this.enterServing()
+    this.announceZone()
+  }
+
+  /**
+   * The TEZUKA ZONE title (Phase D5): one event per game start, naming every seated,
+   * connected player who holds the grant (`zoneIds`, the room's authorized athletes).
+   * Two athletes share one event; none, no event. Only `startGame` calls this, so a new
+   * serve, a resume after a pause or a drill change never sends it.
+   */
+  private announceZone(): void {
+    if (this.zoneIds.size === 0) return
+    const ids = [...this.players.values()]
+      .filter((p) => p.connected && this.zoneIds.has(p.id))
+      .sort((a, b) => a.slot - b.slot || a.spot - b.spot)
+      .map((p) => p.id)
+    if (ids.length > 0) this.fx.push({ kind: 'zone', ids })
   }
 
   private enterGameOver(): void {

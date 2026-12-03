@@ -612,7 +612,7 @@ export function Hud() {
         </div>
 
         {inMatch && (
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex flex-col items-center gap-2" data-testid="hud-center">
             <MatchHeader />
             {!practice && <Scoreboard />}
             <GameBreak />

@@ -6,6 +6,8 @@ import { Hud } from './ui/Hud'
 import { Lobby } from './ui/Lobby'
 import { TournamentScreen } from './ui/Tournament'
 import { StartScreen } from './ui/StartScreen'
+import { gameZoneTitle, bindGameZoneTitle } from './ui/zoneTitle/gameZoneTitle'
+import { GameZoneTitle, ZoneTitleAnnouncer } from './ui/zoneTitle/ZoneTitle'
 
 let resumeAttempted = false
 
@@ -15,6 +17,8 @@ function GameView() {
   return (
     <div className="fixed inset-0 select-none overflow-hidden bg-sky-200" data-testid="game">
       <GameScene />
+      {/* TEZUKA ZONE title (D5): under the HUD, never taking input. */}
+      <GameZoneTitle />
       <Hud />
       {tournament ? <TournamentScreen /> : (phase === 'waiting' || phase === 'lobby') && <Lobby />}
     </div>
@@ -31,5 +35,13 @@ export function App() {
     void resumeSavedSession()
   }, [])
 
-  return screen === 'game' ? <GameView /> : <StartScreen />
+  // The TEZUKA ZONE title listens from the start, so a game's first event is never missed.
+  useEffect(() => bindGameZoneTitle(), [])
+
+  return (
+    <>
+      {screen === 'game' ? <GameView /> : <StartScreen />}
+      <ZoneTitleAnnouncer title={gameZoneTitle} />
+    </>
+  )
 }

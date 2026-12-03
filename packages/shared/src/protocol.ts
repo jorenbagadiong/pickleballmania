@@ -289,6 +289,16 @@ export type FxEvent =
     }
   | { kind: 'bounce'; x: number; z: number; inBounds: boolean }
   | { kind: 'net'; x: number; y: number; z: number }
+  | {
+      /**
+       * A game has just started with the TEZUKA ZONE on court (Phase D5): sent once, from
+       * `GameSimulation.startGame()`, naming the seated, connected players who hold the
+       * server's grant (in the court's `zoneIds`). Never sent when there are none. Purely
+       * for presentation: it decides nothing.
+       */
+      kind: 'zone'
+      ids: string[]
+    }
 
 /** An FxEvent stamped with the court and the server tick it happened on, so clients can show it in sync. */
 export type FxMessage = FxEvent & { tick: number; court: number }

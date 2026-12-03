@@ -123,7 +123,7 @@ export function Effects() {
           color: e.inBounds ? '#ffffff' : '#ef4444',
           maxScale: e.inBounds ? 0.7 : 1.1,
         }
-      } else {
+      } else if (e.kind === 'net') {
         playNet()
         a = {
           kind: 'net',
@@ -135,7 +135,7 @@ export function Effects() {
           color: '#f59e0b',
           maxScale: 1.2,
         }
-      }
+      } else continue // not a ball event (the D5 zone title has its own overlay)
       show(a)
     }
 

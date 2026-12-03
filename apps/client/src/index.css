@@ -86,3 +86,227 @@ canvas {
     animation: none;
   }
 }
+
+/*
+ * TEZUKA ZONE title (Tezuka Phase D5; ui/zoneTitle). Beats, in seconds from the start:
+ * line 0-0.18, band 0.18-0.35, letters 0.12-0.50, hold 0.50-1.50 (one sweep), exit
+ * 1.50-1.95. Only transform and opacity animate. Every delay is offset by --pb-zt-t0
+ * (minus the time already shown), so a remount carries on rather than starting over;
+ * the exit is offset by --pb-zt-t1 and lasts --pb-zt-out (shorter once the ball is in play).
+ */
+.pb-zt {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--pb-zt-top, 23%);
+  height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+  font-size: var(--pb-zt-size, clamp(1.35rem, 3.3vw, 2.9rem));
+}
+.pb-zt-stage {
+  position: relative;
+  flex: none;
+  width: 12.5em;
+  height: 1.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pb-zt-band {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgb(8 28 58 / 0) 0%,
+    rgb(8 28 58 / 0.6) 22%,
+    rgb(8 28 58 / 0.6) 78%,
+    rgb(8 28 58 / 0) 100%
+  );
+  animation: pb-zt-band 0.17s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.18s + var(--pb-zt-t0)) both;
+}
+.pb-zt-band::before,
+.pb-zt-band::after {
+  content: '';
+  position: absolute;
+  inset-inline: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(0 200 255 / 0.55), transparent);
+}
+.pb-zt-band::before {
+  top: 0;
+}
+.pb-zt-band::after {
+  bottom: 0;
+}
+.pb-zt-line {
+  position: absolute;
+  inset-inline: 4%;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #8ceaff 25%,
+    #f4fcff 50%,
+    #8ceaff 75%,
+    transparent
+  );
+  animation: pb-zt-line 0.5s ease-out var(--pb-zt-t0) both;
+}
+.pb-zt-text {
+  position: relative;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  white-space: nowrap;
+  padding-inline: 0.25em;
+  text-shadow: 0 0.05em 0.15em rgb(0 0 0 / 0.55);
+  animation: pb-zt-text 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.12s + var(--pb-zt-t0)) both;
+}
+.pb-zt-glow .pb-zt-text {
+  text-shadow:
+    0 0 0.3em rgb(36 86 255 / 0.7),
+    0 0.05em 0.15em rgb(0 0 0 / 0.55);
+}
+.pb-zt-tezuka {
+  color: #f4fcff;
+}
+.pb-zt-zone {
+  color: #00c8ff;
+  margin-left: 0.3em;
+}
+.pb-zt-letter {
+  display: inline-block;
+  animation: pb-zt-letter 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)
+    calc(0.12s + var(--i) * 0.02s + var(--pb-zt-t0)) both;
+}
+.pb-zt-shine {
+  position: absolute;
+  inset: -0.1em 0;
+  overflow: hidden;
+}
+.pb-zt-glint,
+.pb-zt-sweep {
+  position: absolute;
+  inset: 0;
+}
+/* The leading edge of the reveal. */
+.pb-zt-glint {
+  background: linear-gradient(100deg, transparent 45%, rgb(244 252 255 / 0.8) 50%, transparent 55%);
+  animation: pb-zt-pass 0.38s linear calc(0.12s + var(--pb-zt-t0)) both;
+}
+/* One slow highlight across the hold. */
+.pb-zt-sweep {
+  background: linear-gradient(
+    100deg,
+    transparent 38%,
+    rgb(140 234 255 / 0.26) 50%,
+    transparent 62%
+  );
+  animation: pb-zt-pass 0.7s ease-in-out calc(0.65s + var(--pb-zt-t0)) both;
+}
+.pb-zt-out {
+  animation: pb-zt-out var(--pb-zt-out) cubic-bezier(0.4, 0, 1, 1) var(--pb-zt-t1) both;
+}
+.pb-zt-out .pb-zt-band {
+  animation: pb-zt-band-out var(--pb-zt-out) ease-in var(--pb-zt-t1) both;
+}
+/* Reduced motion: a plain fade in and out; no line, glint, sweep, scaling or drift. */
+.pb-zt-reduced .pb-zt-stage {
+  animation: pb-zt-fade 0.2s ease-out var(--pb-zt-t0) both;
+}
+.pb-zt-reduced .pb-zt-stage.pb-zt-out {
+  animation: pb-zt-fade-out var(--pb-zt-out) linear var(--pb-zt-t1) both;
+}
+.pb-zt-reduced .pb-zt-band,
+.pb-zt-reduced .pb-zt-out .pb-zt-band,
+.pb-zt-reduced .pb-zt-text,
+.pb-zt-reduced .pb-zt-letter {
+  animation: none;
+}
+@keyframes pb-zt-band {
+  from {
+    transform: scaleY(0.04);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes pb-zt-band-out {
+  to {
+    transform: scaleY(0.04);
+  }
+}
+@keyframes pb-zt-line {
+  0% {
+    transform: scaleX(0);
+    opacity: 0;
+  }
+  36% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  60% {
+    transform: scaleX(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+@keyframes pb-zt-text {
+  from {
+    transform: scaleX(1.06);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes pb-zt-letter {
+  from {
+    opacity: 0;
+    transform: translateX(-0.35em) skewX(-14deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pb-zt-pass {
+  0% {
+    transform: translateX(-60%);
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(60%);
+    opacity: 0;
+  }
+}
+@keyframes pb-zt-out {
+  to {
+    opacity: 0;
+    transform: translateY(-0.3em) scale(1.03);
+  }
+}
+@keyframes pb-zt-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pb-zt-fade-out {
+  to {
+    opacity: 0;
+  }
+}

@@ -28,6 +28,9 @@ import { type VrmAthlete, loadVrmAthlete } from '../players/athlete/vrm'
 import { Paddle } from '../players/Paddle'
 import { type ZoneBall, ZoneField } from '../players/zone/ZoneField'
 import { pullLevel, type ZoneState, type ZoneTarget, type ZoneTier } from '../players/zone/zoneFx'
+import { titleLoop } from '../ui/zoneTitle/gameZoneTitle'
+import { ZoneTitleOverlay } from '../ui/zoneTitle/ZoneTitle'
+import { type TitleContext, ZoneTitleState } from '../ui/zoneTitle/zoneTitleFx'
 import { useUi } from '../state/store'
 
 /*
@@ -618,6 +621,50 @@ export function Viewer() {
       () => true,
     )
   }, [impactState])
+  /**
+   * D5 title preview: each press shows the title as a server `zone` event would, on the
+   * page's clock, with the zone row's quality step and reduced motion. "Ball in play"
+   * cuts it short as a serve would in a game.
+   */
+  const [titleState] = useState(() => new ZoneTitleState())
+  const titleTick = useRef(0)
+  const titleReduced = useRef(zoneReduced)
+  titleReduced.current = zoneReduced
+  const titleCtx = useRef<TitleContext>({
+    epoch: 0,
+    inPlay: false,
+    present: () => true,
+    reduced: false,
+    smooth: true,
+    settled: true,
+  })
+  const [titleRun] = useState(() =>
+    titleLoop(
+      titleState,
+      () => {
+        const c = titleCtx.current
+        c.reduced = titleReduced.current
+        return c
+      },
+      viewerClock,
+    ),
+  )
+  useEffect(() => () => titleRun.stop(), [titleRun])
+  const fireTitle = useCallback(() => {
+    titleTick.current += 1
+    titleCtx.current.inPlay = false
+    // A preview event shaped as the server's: never sent anywhere, shown here only.
+    titleState.receive(
+      { kind: 'zone', ids: ['viewer'], tick: titleTick.current, court: 0 },
+      viewerClock(),
+      0,
+      0,
+    )
+    titleRun.wake()
+  }, [titleState, titleRun])
+  const titleBall = useCallback(() => {
+    titleCtx.current.inPlay = true
+  }, [])
   const three = useRef<Three | null>(null)
   const [ballPreview, setBallPreview] = useState<BallPreview>(BALL_PREVIEW)
   const ballAt = useRef(ballPreview)
@@ -858,6 +905,24 @@ export function Viewer() {
           fireImpact()
           return true
         },
+        /** D5: shows the title now, as a server `zone` event would. */
+        fireTitle: () => {
+          fireTitle()
+          return true
+        },
+        /** D5: the ball is put in play (the title leaves early). */
+        titleBall: () => {
+          titleBall()
+          return true
+        },
+        /** D5: the preview's title state. */
+        title: () => ({
+          current: titleState.current ? { ...titleState.current } : null,
+          shown: titleState.shown,
+          announced: titleState.announced,
+          log: titleState.log.map((r) => ({ ...r })),
+          looping: titleRun.running,
+        }),
         /** Back to playing the chosen animation. */
         unfreeze: () => {
           freeze.on = false
@@ -900,7 +965,7 @@ export function Viewer() {
         },
       },
     })
-  }, [loaded, error, hand, fireImpact])
+  }, [loaded, error, hand, fireImpact, fireTitle, titleBall, titleState, titleRun])
 
   const s = loaded?.stats
   const live = glRef.current?.info
@@ -968,6 +1033,7 @@ export function Viewer() {
           />
         )}
       </Canvas>
+      <ZoneTitleOverlay title={titleState} clock={viewerClock} tier={zoneTierChoice} />
       <div
         data-testid="viewer-panel"
         className="absolute left-3 top-3 max-h-[calc(100%-1.5rem)] w-80 space-y-2 overflow-y-auto rounded-xl bg-slate-900/85 p-3 text-xs text-slate-100"
@@ -1216,6 +1282,18 @@ export function Viewer() {
             onClick={() => setImpact((i) => ({ ...i, jump: !i.jump }))}
           >
             jump smash
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1" data-testid="title-preview">
+          <span className="col-span-2 font-semibold">
+            Zone title (D5){' '}
+            <span className="font-normal text-slate-400">· quality and motion as zone</span>
+          </span>
+          <button data-testid="title-fire" className={button(false)} onClick={fireTitle}>
+            show title
+          </button>
+          <button data-testid="title-ball" className={button(false)} onClick={titleBall}>
+            ball in play
           </button>
         </div>
         {error && <div className="text-red-300">{error}</div>}

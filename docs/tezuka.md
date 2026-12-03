@@ -16,8 +16,9 @@ deliberately overpowered and never available in tournaments.
 | Done    | The zone field and its visual states (Phase D1, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                    |
 | Done    | The attraction ribbons (Phase D2, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                                  |
 | Done    | The ball's energy trail (Phase D3, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                                 |
-| Done    | The paddle impact (Phase D4, in review, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                            |
-| Not yet | The other zone effects (Phases D5 and D6)                                                                                  |
+| Done    | The paddle impact (Phase D4, [tezuka-zone-fx.md](tezuka-zone-fx.md))                                                       |
+| Done    | The TEZUKA ZONE title at each game start (Phase D5, in review, [tezuka-zone-fx.md](tezuka-zone-fx.md))                     |
+| Not yet | Performance, accessibility and polish (Phase D6)                                                                           |
 
 **Model fallback:** `x1` has no model yet, so it is drawn with the public athlete `m1`
 (`SECRET_LOOK_FALLBACK` in `apps/client/src/players/athlete/assets.ts`). While it is on
@@ -135,6 +136,10 @@ them.
   whether the hitter holds the grant (`zone`: in the court's `zoneIds`, the room's
   `tezukas`). It is event data only: hit detection, physics, scoring and authorization
   are unchanged. The coach's feed is never a serve and never `zone`.
+- Since Phase D5, `GameSimulation.startGame()` also sends one `zone` event
+  (`ServerMsg.fx`, `{ kind: 'zone', ids }`) naming the seated, connected players in
+  `zoneIds`, when there are any. Clients show the title from it. It decides nothing, and
+  nothing else sends it (not a new serve, a resume or a drill change).
 
 ### Who it works for
 

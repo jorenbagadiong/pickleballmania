@@ -1,20 +1,22 @@
 # TEZUKA ZONE visual effects
 
-Phase D1, the zone field and its visual states; Phase D2, the attraction ribbons; and
-Phase D3, the ball's energy trail. Everything here is drawing only:
+Phase D1, the zone field and its visual states; Phase D2, the attraction ribbons;
+Phase D3, the ball's energy trail; Phase D4, the paddle impact; and Phase D5, the title
+reveal. Everything here is presentation only:
 
 - the ability itself (`apps/server/src/simulation/zone.ts`, see [tezuka.md](tezuka.md))
   is unchanged;
 - nothing here sends anything to the server;
-- D2 added one read-only field to the replicated ball (`steerTarget`, below).
+- D2 added one read-only field to the replicated ball (`steerTarget`, below);
+- D4 added fields to the `hit` event, and D5 one new event (`zone`), both read-only.
 
 | Stage | What                               | Status    |
 | ----- | ---------------------------------- | --------- |
 | D1    | Zone field and visual-state basis  | Done      |
 | D2    | Ball attraction and energy streams | Done      |
 | D3    | Curved ball trails                 | Done      |
-| D4    | Paddle impact and shockwave        | In review |
-| D5    | Cinematic ability introduction     | Not yet   |
+| D4    | Paddle impact and shockwave        | Done      |
+| D5    | Cinematic zone title reveal        | In review |
 | D6    | Performance, accessibility, polish | Not yet   |
 
 ## Where it lives
@@ -823,6 +825,248 @@ A further 5 for the rally boundary were also caught:
 - waiting previous-rally impacts kept;
 - late previous-rally hits accepted;
 - the boundary never marked.
+
+## Zone title reveal (D5)
+
+When a game starts with the secret athlete on court, every view of that court shows a
+short title card, **TEZUKA ZONE**, and screen readers hear "Tezuka Zone" once. The zone
+itself is always on (there is no button or activation); D5 marks the moment a game
+begins with it.
+
+### What triggers it (the server, only)
+
+`GameSimulation.startGame()` (and nothing else) calls `announceZone()`, which pushes one
+event:
+
+```ts
+{ kind: 'zone', ids: string[] } // stamped with tick and court like every event
+```
+
+- `ids` are the seated, connected players in the court's `zoneIds` (the room's `tezukas`,
+  added to only in `onJoin` under `grantsTezuka`), in seat order. None: no event.
+- Two athletes (either team) share one event, so one title.
+- `startGame` runs for the first game, back from the lobby, a rematch and training on
+  join. A new serve, a resume after a pause (a reconnect), a drill change and a
+  tournament's other courts never call it. Tournaments never grant the athlete.
+- Pushed outside a tick, it is sent with the next one, through the same broadcast and
+  display-time pipeline as every event. Events are not replayed: a reconnecting or late
+  page never receives an old one.
+
+The title is cosmetic: gameplay, physics, hit detection, scoring and authorization are
+unchanged. `Effects.tsx` now names the net-cord branch explicitly, so a `zone` event can
+never play a net sound or flash (TypeScript also refuses the old catch-all now).
+
+### Where it lives
+
+All in `apps/client/src/ui/zoneTitle/`:
+
+| File               | What                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `zoneTitleFx.ts`   | The rules: which events, de-duplication, scheduling, the exit, announcements; no DOM |
+| `gameZoneTitle.ts` | The page's one title state, fed the game's events; the frame loop (only while busy)  |
+| `ZoneTitle.tsx`    | The overlay (DOM + CSS) and the polite live region                                   |
+
+The CSS is in `apps/client/src/index.css` (`.pb-zt*`). `App.tsx` starts listening when
+the page opens, mounts the overlay under the HUD in the game, and the live region always.
+
+### When it shows
+
+- **At the event's display time.** The server stamps the event with the game start's
+  tick; each page turns that tick into its own due moment on its display clock, as it
+  does for every other effect. The due moments are close, not identical: each page's
+  interpolation delay adapts between 60 and 150 ms (`MIN_DELAY`, `MAX_DELAY`), so one
+  tick may be shown up to 90 ms apart by design, plus each page's estimate of the server
+  clock, which a page stalling as the messages arrive skews. Measured across three
+  pages, the due moments were 0–64 ms apart on a quiet computer and up to 251 ms apart
+  on a heavily loaded one.
+- **The card can start later than its due moment:** a page that is stalling holds the
+  title back (below), so there the card appears after its due moment. The browser test's
+  500 ms limit on how far apart the pages' due moments are is a sanity bound that catches
+  a broken schedule. It is not a guarantee that the cards appear within 500 ms of each
+  other: visual synchronization between pages is not guaranteed.
+- **Not into a stall:** a game's first moments can stall a page (training's scene setup
+  measured 170–620 ms frames right at that moment, swallowing the reveal). A title waits
+  until three frames in a row come without a stall (no frame over 100 ms), at most 1 s.
+  A steadily slow computer is not stalling and is not held back. Measured: casual games
+  start on time; training waited 0.2–0.7 s. A page stalling at a game start can start
+  up to the cap late. Past the cap, it still waits for a frame that follows an unstalled
+  one (the first frame after a freeze can come before the page has handled the messages
+  queued during it), but no longer than 1.5 s past its moment (`SETTLE_WAIT`): a page
+  that never draws an unstalled frame still gets it then. (Waiting without that limit,
+  a heavily loaded spectator page dropped the title as stale in one browser run.)
+- **Never once the ball is in play:** if, when it could begin, the server's phase is a
+  rally or a `hit` (a serve or the coach's feed) at or after the game start's tick has
+  been received, it is skipped (`in-play`): a start held back past the serve is no
+  introduction any more, and is neither shown nor announced. Should a frame still begin it
+  before such a serve is handled, the serve (its moment at or before the title's start)
+  sends it out at once (0.2 s fade, `in-play`), unannounced. In training, whose machine
+  feeds 1.3 s after the start, a page stalling the whole time (measured 1 in 6 starts on
+  the test computer) skips it this way.
+- **Dropped** if first seen more than 2 s late (a hidden tab, or one freeze that long).
+- **One per game start:** keyed by court and tick, the last 16 remembered; a repeated
+  message is never shown or announced again. A newer game start replaces a showing one.
+- **Checked when it begins:** at least one named athlete is on the court in focus and
+  connected.
+
+**It leaves:**
+
+| Why                               | When                                                   | Exit   |
+| --------------------------------- | ------------------------------------------------------ | ------ |
+| As planned                        | at 1.50 s                                              | 0.45 s |
+| The ball is put in play (`rally`) | 0.2 s later, but not before 0.6 s (the letters are in) | 0.25 s |
+| The athlete drops or leaves       | at once                                                | 0.2 s  |
+| A serve handled after it began    | at once (the ball was in play first)                   | 0.2 s  |
+| Another room or court, leaving    | at once (`fxEpoch`), with what waits                   | none   |
+
+The state lives outside React (one per page), so a remount never replays a title or its
+announcement; a remount halfway carries the animation on from where it is.
+
+### How it looks
+
+A cinematic card in the zone palette, over a translucent navy band:
+
+| Beat    | From–to (s) | What                                                                      |
+| ------- | ----------- | ------------------------------------------------------------------------- |
+| line    | 0–0.18      | a thin cyan-white line opens from the middle, then fades by 0.5 s         |
+| band    | 0.18–0.35   | the navy band (60% at most, faded at its ends) opens vertically           |
+| letters | 0.12–0.50   | letters slide in left to right (20 ms apart), a glint on the leading edge |
+| hold    | 0.50–1.50   | readable; one slow highlight sweep (0.65–1.35 s)                          |
+| exit    | 1.50–1.95   | drifts up 0.3em and fades as the band closes                              |
+
+- "TEZUKA" heavy italic white (`#F4FCFF`), "ZONE" cyan (`#00C8FF`), a soft blue glow
+  (`#2456FF`) and a dark shadow for legibility over bright courts.
+- Only `transform` and `opacity` animate; no blur, backdrop filter or animated shadow.
+- **Placement, measured** from both players' cameras at every distance and every
+  spectator view (the vertical field of view is fixed, so the shares hold at every
+  aspect): ball and paddles never above 32.5% of the window's height, heads never above
+  28.6%, and the players' name tags (20 px sprites above the heads) never above 25.4%.
+  The HUD's top stack (scoreboard and message) ends at 96 px in singles, 104 px in
+  doubles (124 px in a 960 px wide window, the scoreboard's two rows wrapping).
+- **So the card is fitted into that gap** (`titlePlacement`): measured once when a title
+  begins, from the HUD stack's bottom + 4 px to 25% of the height − 3 px; the band is
+  1.4em tall and 12.5em wide, the font `min(3.3vw, 2.9rem, gap ÷ 1.4)`, centred in it.
+  Smaller than 18 px (no legible title fits: doubles in windows under about 600–640 px
+  tall) and it is not drawn at all, though still announced: never over the HUD, a tag,
+  a head, the ball or a paddle.
+
+| Window           | Band (px)                       | To the HUD | To the highest tag |
+| ---------------- | ------------------------------- | ---------- | ------------------ |
+| 960×540          | 286×32 at y 100                 | 4 px       | 5 px               |
+| 1280×720         | 528×59 at y 109                 | 13 px      | 18 px              |
+| 1920×1080        | 580×65 at y 151                 | 55 px      | 68 px              |
+| 1280×1024        | 528×59 at y 147                 | 51 px      | 63 px              |
+| 960×540, doubles | not drawn (room for 17 px type) |            |                    |
+
+The first try, at 30%, covered the far player (caught by the test, and by a mutation
+check since). The second, a fixed 23% sized for heads only, covered the top of the far
+player's name tag from the Purple-end spectator view at 960×540 and touched it from
+the far player camera (seen in screenshots; the head point was 5 px clear, the tag above
+it was not). Fitted to the gap, screenshots of the reveal (line, letters, hold, exit) at
+960×540 and 1280×720 from those views show it clear of the message and the tag.
+
+### Quality, reduced motion and accessibility
+
+| Step           | Line and glint | Letters slide, band opens            | Glow        | Sweep |
+| -------------- | -------------- | ------------------------------------ | ----------- | ----- |
+| high, medium   | yes            | yes                                  | yes         | yes   |
+| low            | yes            | yes                                  | no          | no    |
+| reduced motion | no             | no: a 0.2 s fade in, 0.35 s fade out | as the step | no    |
+
+- **Screen readers:** a polite live region (`role="status"`, always mounted) says
+  "Tezuka Zone" once per game start, 0.25 s after the title begins (so a title withdrawn
+  on its first frames is never spoken), then empties after 4 s so the next title is a
+  change. The card is `aria-hidden`.
+  - **Also when the card does not fit:** where there is not enough room between the HUD
+    and the name tags for a legible card ("Placement, measured" above), the card is not
+    drawn but the announcement is still made. This is intentional: the zone is active
+    either way, and only the decorative card could not fit.
+  - **Never repeated:** a duplicate event, a reconnect or a remount never announces it
+    again. A title skipped before it begins (stale, or the ball already in play) is
+    never announced.
+- **Input:** `pointer-events: none`; it never takes focus, clicks or keys.
+- **Flashing:** one thin line, once; no flashing in the hold.
+- **Cost:** no WebGL draw calls; no JavaScript per frame while idle (a frame loop runs
+  only while a title waits or shows, and four changes per title: begin, announce, exit,
+  end).
+  No new dependency, font or asset.
+
+### Developer viewer
+
+The **Zone title (D5)** row has **show title** and **ball in play**, with the zone row's
+quality step and reduced motion. Scriptable: `__VIEWER__.fireTitle()`,
+`__VIEWER__.titleBall()`, `__VIEWER__.title()`.
+
+### Debug hook
+
+- `__PB__.zoneTitle()`: what shows and waits, every event and what became of it (with
+  its planned exit), announcements, whether the frame loop runs, the card as drawn
+  (boxes, state, parts), where each recent title was placed and from what, and what the
+  live region says.
+- `__PB__.sightlines()`: the ball, each paddle (face and grip), each player's head and
+  feet, and each name tag's box on screen, for checking nothing is covered.
+
+### Tests
+
+- **`apps/server/test/zoneEvent.test.ts`** (11): one event per game start naming the
+  granted athlete; none without a seated grant; two athletes one event (same team and
+  opposite teams); none on new serves, a pause and resume, or drill changes; again back
+  from the lobby and for a rematch, with new ticks; only connected athletes; training
+  once at join, never the coach. Over real WebSockets: the athlete, opponent and
+  spectator receive the same single event, nothing on a reconnect, a new one after the
+  lobby; none for the name alone, a wrong key or a room not allowing it; training with
+  and without the key.
+- **`apps/client/test/zoneTitle.test.ts`** (39): the trigger rule; once at its moment;
+  duplicates; a rematch; two athletes; replacement; absent athletes; the stall wait and
+  its cap; stale events; the timing at 30, 60 and 144 fps; the ball in play; the athlete
+  gone; a new epoch; reduced motion; quality; bounds; change notifications. **A late
+  start:** the ball put in play during the stability wait (by the phase, and by the serve
+  alone), before the cap runs out, and after a freeze (the first frame does not start
+  it; or, if one did, the serve sends it out unannounced); the normal reveal kept; old
+  hits ignored; announced a moment in. **Placement:** fitted between the HUD and every
+  tag at seven window sizes and HUD heights; not drawn where no legible title fits.
+- **`e2e/zoneTitle.spec.ts`** (10), checking each page's titles against the server's
+  `zone` events it received, and the live region with a MutationObserver. Each title's
+  timing is checked from its recorded plan (`exitAt`, `exitFor`: 1.5 s + 0.45 s, or a
+  0.25 s exit begun between 0.6 and 1.5 s for the serve, 0.2 s when the athlete goes),
+  and its end no sooner than planned; the frame that ends it follows the plan by a few
+  milliseconds normally, later on a loaded computer:
+  - training: one title, announced once, or (the first feed before the page could begin
+    it) skipped `in-play` and unspoken; none on drill changes; no frame loop once idle;
+  - **a start held back past the serve:** the page made to stall (150 ms frames) from
+    the moment the title waits, Bob serving meanwhile: never shown or announced; the page
+    frozen across both the game start and the serve: skipped (or out at once), unspoken;
+    then a normal start: the full reveal, announced;
+  - leaving mid-title clears it at once; a new room starts afresh;
+  - ordinary players and a keyless or wrong-key "Tezuka": no event, title or speech;
+  - a 1v1 and a spectator: one reveal in all three, at the same due moment, the card
+    hidden from readers and not taking the mouse; nothing on a
+    reconnect; a new title after the lobby, cut short by the serve in every view; the
+    athlete dropping mid-title fades it for the others;
+  - the zone event plays no net-cord sound (a spy on the synthesized sounds, which does
+    hear the serve);
+  - two athletes in doubles: one title, announced once; at 1280×720 drawn clear of the
+    HUD and every tag in both views; at 960×540 drawn only where a legible one fits,
+    announced either way;
+  - about 430 ball, paddle, head and name-tag positions per run clear of the band, and
+    the band below the HUD: both players at every camera distance, every spectator view,
+    at 960×540, 1280×720, 1920×1080 and 1280×1024;
+  - reduced motion (a plain fade) and low quality (no glow, no sweep);
+  - the viewer row.
+
+**Mutation checks.** All 30 were caught:
+
+- **Server (5):** the grant ignored; sent on every serve; dropped athletes named; one
+  event per athlete; never sent.
+- **Client (10):** no de-duplication; the epoch never clearing; the ball in play ignored;
+  reduced motion ignored; absent athletes shown; no stale check; no stall wait; the
+  athlete gone ignored; other courts accepted; announcing duplicates.
+- **Browser (4):** the zone event playing the net-cord sound; the card taking the mouse;
+  reduced motion still sliding letters; the card at 30% (over a head).
+- **Late start and placement (9):** no in-play skip (unit, and in the browser, where the
+  title then showed after the serve); the serve's hit ignored; no withdrawal; announced
+  on the first frame; the settled frame ignored; the HUD ignored; always drawn; the tag
+  line taken at the heads (28.6%).
+- **The settle limit (2):** the settled frame ignored; waited for without a limit.
 
 ## Browser test record (D3)
 
